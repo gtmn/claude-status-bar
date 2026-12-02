@@ -3,6 +3,12 @@
 All notable changes to Claude Status Bar are documented here. This project follows
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.5.2] - 2026-12-02 (fork: gtmn/claude-status-bar)
+
+### Added
+- **Transcript fallback for Macs without hooks.** Where Claude Code runs only managed hooks, the app reads the session transcripts instead and checks the session's `claude` process to tell a running command from a permission prompt. Menu switch **Watch transcripts**, on by default; hooks win where they run.
+- **Homebrew service.** `brew services start claude-status-bar-native` keeps the app running from login; a service copy doesn't quit itself.
+
 ## [0.4.5.1] - 2026-12-02 (fork: gtmn/claude-status-bar)
 
 ### Changed

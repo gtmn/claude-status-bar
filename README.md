@@ -108,7 +108,9 @@ Installed manually instead of via brew? Skip the second line and drag the app to
 - **The app records its pid** in `~/.claude/statusbar/app.pid`: the hooks run the same binary, so `pgrep -x ClaudeStatusBar` would find the hooks themselves.
 - **Updates** come from the `gtmn/tap` formula (built from source, ad-hoc signed); the menu offers `brew upgrade gtmn/tap/claude-status-bar-native` once the formula has a newer version.
 - **Uninstall:** `"$(brew --prefix)/opt/claude-status-bar-native/Claude Status Bar.app/Contents/MacOS/ClaudeStatusBar" --uninstall`, then `brew uninstall claude-status-bar-native`.
-- **Tests:** `./build.sh && tests/hooks.sh`.
+- **Without hooks** (an organisation policy such as `allowManagedHooksOnly` runs only managed hooks): the app reads the transcripts Claude Code writes anyway (`~/.claude/projects/<folder>/<session>.jsonl`, only entry types, tool names and timestamps; nothing kept or sent) and writes the same session files the hooks would. Menu switch **Watch transcripts**, on by default; a session a hook writes for is left to the hook. A pending tool call is running or waiting for your permission answer; the transcript can't tell, so the app checks the session's `claude` process: a Bash command runs in a child process, a permission prompt has none (yellow dot after 5 s, the time auto mode takes to check a call). File tools pending 5 s and AskUserQuestion / ExitPlanMode also show the dot. Not covered: a permission prompt on a web fetch or MCP tool (shown as running), and two terminal sessions in one folder (matched only when one `claude` runs there; desktop sessions name theirs).
+- **Run it as a service** where hooks don't run (nothing else opens it there): `brew services start claude-status-bar-native` starts it now and at every login, and a service copy doesn't quit itself.
+- **Tests:** `./build.sh && tests/hooks.sh && tests/transcript.sh`.
 
 ## Acknowledgements
 

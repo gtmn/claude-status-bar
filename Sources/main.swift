@@ -323,6 +323,11 @@ final class StatusController: NSObject, NSMenuDelegate {
     var markOutro = false
 
     let launchedAt = Date()
+    // Transcript fallback for Macs where Claude Code doesn't run your own hooks (TranscriptWatcher.swift).
+    let transcriptWatcher = TranscriptWatcher()
+    // Started by launchd as a Homebrew service: nothing would reopen the app after a self-quit on a Mac
+    // without hooks (they are what launch it), so a service copy stays.
+    let runsAsService = (ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] ?? "").hasPrefix("homebrew.mxcl.")
     var notNeededSince: Date?
     let launchGrace: TimeInterval = 5   // settle time after launch before we may quit
     let idleQuitDelay: TimeInterval = 3 // "not needed" must persist this long before quitting
@@ -515,6 +520,7 @@ final class StatusController: NSObject, NSMenuDelegate {
         try? "\(getpid())\n".write(toFile: SB.appPIDFile, atomically: true, encoding: .utf8)
         removeOldNamedBundle()
         ensureHooksInstalled()
+        transcriptWatcher.start()
         checkForUpdate()
     }
 
@@ -677,6 +683,9 @@ final class StatusController: NSObject, NSMenuDelegate {
         }
 
         menu.addItem(header("Options"))
+        menu.addItem(toggleRow(title: "Watch transcripts", isOn: transcriptWatcher.enabled) { [weak self] on in
+            self?.transcriptWatcher.enabled = on
+        })
         menu.addItem(toggleRow(title: "Show timer", isOn: showTimer) { [weak self] on in
             self?.showTimer = on
             UserDefaults.standard.set(on, forKey: "showTimer")
@@ -1272,6 +1281,7 @@ final class StatusController: NSObject, NSMenuDelegate {
     func checkLifecycle() {
         let now = Date()
         if now.timeIntervalSince(launchedAt) < launchGrace { return }
+        if runsAsService && transcriptWatcher.enabled { return }
         if desktopRunning || sessionCount() > 0 {
             notNeededSince = nil
             return
@@ -1602,6 +1612,7 @@ final class StatusController: NSObject, NSMenuDelegate {
 let args = CommandLine.arguments
 if args.count >= 3, args[1] == "--hook" { HookRunner.run(event: args[2]) }
 if args.count >= 2, args[1] == "--install" || args[1] == "--uninstall" { HookInstaller.runCLI(args[1]) }
+if args.count >= 2, args[1] == "--transcript-state" { Transcript.runCLI(args) }
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
