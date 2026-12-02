@@ -3,6 +3,16 @@
 All notable changes to Claude Status Bar are documented here. This project follows
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.5.1] - 2026-12-02 (fork: gtmn/claude-status-bar)
+
+### Changed
+- **Node-free hooks.** The hooks run the app's own binary (`--hook <event>`), and the app installs them itself (`--install` / `--uninstall`), so Node.js is no longer needed. Based on upstream [#20](https://github.com/m1ckc3s/claude-status-bar/pull/20), updated to the current `state.d` format, with the lessons of [#48](https://github.com/m1ckc3s/claude-status-bar/pull/48). The plugin install keeps its `.js` hooks.
+- **Updates come from the `gtmn/tap` Homebrew formula** (`claude-status-bar-native`).
+- `build.sh` takes `CSB_VERSION` and `ARCHS`.
+
+### Fixed
+- A `settings.json` linked from a dotfiles repo stays a link when the hooks are installed.
+
 ## [0.4.5] - 2026-09-18
 
 ### Added

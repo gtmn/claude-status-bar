@@ -13,15 +13,17 @@ BIN="$APP/Contents/MacOS/ClaudeStatusBar"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
 
-echo "Compiling universal binary (arm64 + x86_64)…"
+echo "Compiling (${ARCHS:-arm64 x86_64})…"
 # Universal binary so it runs natively on both Apple Silicon and Intel (each Mac uses its own
 # slice, so Rosetta is never involved). swiftc emits one arch per -target, so this is two
 # compiles joined by lipo. Keep the deployment target pinned, else swiftc stamps the binary
 # with the build machine's OS and it refuses to launch on older systems despite LSMinimumSystemVersion.
-swiftc -O -target arm64-apple-macos12.0  Sources/*.swift -o "$BIN.arm64"  -framework Cocoa
-swiftc -O -target x86_64-apple-macos12.0 Sources/*.swift -o "$BIN.x86_64" -framework Cocoa
-lipo -create "$BIN.arm64" "$BIN.x86_64" -output "$BIN"
-rm -f "$BIN.arm64" "$BIN.x86_64"
+# ARCHS="arm64" builds one architecture only (the Homebrew formula builds for the Mac it runs on).
+for arch in ${ARCHS:-arm64 x86_64}; do
+  swiftc -O -target "$arch-apple-macos12.0" Sources/*.swift -o "$BIN.$arch" -framework Cocoa
+done
+lipo -create "$BIN".* -output "$BIN"
+rm -f "$BIN".*
 
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -32,8 +34,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleDisplayName</key><string>Claude Status Bar</string>
   <key>CFBundleIdentifier</key><string>com.local.claudestatusbar</string>
   <key>CFBundleExecutable</key><string>ClaudeStatusBar</string>
-  <key>CFBundleVersion</key><string>0.4.5</string>
-  <key>CFBundleShortVersionString</key><string>0.4.5</string>
+  <key>CFBundleVersion</key><string>__VERSION__</string>
+  <key>CFBundleShortVersionString</key><string>__VERSION__</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>LSUIElement</key><true/>
@@ -41,10 +43,13 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
+# The formula passes its version; a checkout build reports the fork's current one.
+sed -i '' "s/__VERSION__/${CSB_VERSION:-0.4.5.1}/g" "$APP/Contents/Info.plist"
 
-# Bundle the hook scripts (so first-launch self-install works) and the app icon.
+# The app icon and sound.
 mkdir -p "$APP/Contents/Resources"
-cp hooks/update.js hooks/lifecycle.js hooks/install.js hooks/uninstall.js "$APP/Contents/Resources/"
+# No hook scripts in the app: its own binary is the hook (Sources/Hooks.swift). hooks/*.js stay
+# for the Claude Code plugin install only.
 cp assets/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp assets/completion.mp3 "$APP/Contents/Resources/completion.mp3"
 

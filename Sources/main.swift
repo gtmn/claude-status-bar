@@ -510,6 +510,9 @@ final class StatusController: NSObject, NSMenuDelegate {
         tick()
         observeDesktopApp()
         try? FileManager.default.removeItem(atPath: (NSHomeDirectory() as NSString).appendingPathComponent(".claude/statusbar/quit-intent"))
+        // The hooks check this to tell the app from their own processes (same binary, same name).
+        try? FileManager.default.createDirectory(atPath: SB.dir, withIntermediateDirectories: true)
+        try? "\(getpid())\n".write(toFile: SB.appPIDFile, atomically: true, encoding: .utf8)
         removeOldNamedBundle()
         ensureHooksInstalled()
         checkForUpdate()
@@ -531,102 +534,50 @@ final class StatusController: NSObject, NSMenuDelegate {
         try? FileManager.default.removeItem(atPath: old)
     }
 
-    // Re-runs on first install AND on every version change, so upgrades pick up hook
-    // changes and retire old artifacts.
+    // Re-runs on first install AND on every version change. Native (Hooks.swift): no Node needed.
+    // Writes nothing when the hooks are already there (e.g. added by hand to a dotfiles settings.json).
     func ensureHooksInstalled() {
         let d = UserDefaults.standard
         let current = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? ""
-        guard d.string(forKey: "installedVersion") != current,
-              let installer = Bundle.main.path(forResource: "install", ofType: "js") else { return }
+        guard d.string(forKey: "installedVersion") != current else { return }
         DispatchQueue.global().async {
-            guard let node = Self.locateNode() else {
-                NSLog("ClaudeStatusBar: could not find node; hooks not installed (will retry next launch)")
-                return
+            switch HookInstaller.install() {
+            case .installed, .unchanged, .removed:
+                UserDefaults.standard.set(current, forKey: "installedVersion")
+            case .failed(let why):
+                NSLog("ClaudeStatusBar: hooks not installed: \(why) (will retry next launch)")
             }
-            let task = Process()
-            task.executableURL = URL(fileURLWithPath: node)
-            task.arguments = [installer]
-            try? task.run()
-            task.waitUntilExit()
-            if task.terminationStatus == 0 { UserDefaults.standard.set(current, forKey: "installedVersion") }
         }
-    }
-
-    // `/bin/zsh -lc node` saw only the login PATH, missing nvm/fnm set in .zshrc.
-    static func locateNode() -> String? {
-        let fm = FileManager.default
-        let home = NSHomeDirectory()
-        var candidates = [
-            "/opt/homebrew/bin/node",
-            "/usr/local/bin/node",
-            "/usr/bin/node",
-            "\(home)/.volta/bin/node",
-            "\(home)/.asdf/shims/node",
-        ]
-        let nvmDir = "\(home)/.nvm/versions/node"
-        if let versions = try? fm.contentsOfDirectory(atPath: nvmDir) {
-            for v in versions.sorted(by: >) { candidates.append("\(nvmDir)/\(v)/bin/node") }
-        }
-        for path in candidates where fm.isExecutableFile(atPath: path) { return path }
-
-        for args in [["-ilc", "command -v node"], ["-lc", "command -v node"]] {
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/bin/zsh")
-            p.arguments = args
-            let pipe = Pipe()
-            p.standardOutput = pipe
-            p.standardError = FileHandle.nullDevice
-            guard (try? p.run()) != nil else { continue }
-            p.waitUntilExit()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            let path = (String(data: data, encoding: .utf8) ?? "")
-                .split(separator: "\n").last.map(String.init)?
-                .trimmingCharacters(in: .whitespaces) ?? ""
-            if !path.isEmpty, fm.isExecutableFile(atPath: path) { return path }
-        }
-        return nil
     }
 
     // MARK: update check
 
     var currentVersion: String { (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0" }
-    let releaseAPIURL = "https://api.github.com/repos/m1ckc3s/claude-status-bar/releases/latest"
-    let releasePageURL = "https://github.com/m1ckc3s/claude-status-bar/releases/latest"
-    // Homebrew: the cask lags a GitHub release by up to ~a day (autobump), so brew-managed
-    // installs gate "update available" on the CASK version, so the copy command always works
-    // when offered. Public JSON, nothing sent anywhere (same privacy story as the GitHub check).
-    let brewCaskAPIURL = "https://formulae.brew.sh/api/cask/claude-status-bar.json"
-    let brewUpgradeCommand = "brew upgrade --cask claude-status-bar"
-    // The trailing `open` matters: brew only copies the app, and the first launch of the new copy
-    // is what installs hooks and removes the old-named bundle (0.4.0 rename transition).
-    let brewInstallCommand = "brew install --cask claude-status-bar && open -a \"Claude Status Bar\""
+    // This fork ships only through the gtmn/tap Homebrew formula (built from source), so the tap's
+    // formula is the one source of "a newer version exists": it is what `brew upgrade` will install.
+    // A public file, nothing sent. Its own UserDefaults keys, so upstream's cached versions don't count.
+    static let formulaName = "claude-status-bar-native"
+    let formulaURL = "https://raw.githubusercontent.com/gtmn/homebrew-tap/main/Formula/\(StatusController.formulaName).rb"
+    let releasePageURL = "https://github.com/gtmn/claude-status-bar/tags"
+    let brewUpgradeCommand = "brew upgrade gtmn/tap/\(StatusController.formulaName)"
+    let brewInstallCommand = "brew install gtmn/tap/\(StatusController.formulaName) && open \"$(brew --prefix)/opt/\(StatusController.formulaName)/Claude Status Bar.app\""
     var brewManaged: Bool {
-        FileManager.default.fileExists(atPath: "/opt/homebrew/Caskroom/claude-status-bar")
-            || FileManager.default.fileExists(atPath: "/usr/local/Caskroom/claude-status-bar")
+        let path = URL(fileURLWithPath: Bundle.main.bundlePath).resolvingSymlinksInPath().path
+        return path.contains("/Cellar/\(StatusController.formulaName)/")
     }
 
-    // Once/day: cache GitHub's latest release tag in UserDefaults. Nothing sent to us.
+    // Once a day: read the version from the tap's formula (its `url ".../vX.Y.Z.W.tar.gz"`).
     func checkForUpdate() {
         let d = UserDefaults.standard
         let now = Date().timeIntervalSince1970
-        if now - d.double(forKey: "lastUpdateCheck") < 86400 { return }
-        guard let url = URL(string: releaseAPIURL) else { return }
-        var req = URLRequest(url: url)
-        req.setValue("ClaudeStatusBar", forHTTPHeaderField: "User-Agent") // GitHub API requires a UA
-        URLSession.shared.dataTask(with: req) { data, _, _ in
-            guard let data = data,
-                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let tag = obj["tag_name"] as? String else { return }
-            let ver = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
-            UserDefaults.standard.set(ver, forKey: "latestVersion")
-            UserDefaults.standard.set(now, forKey: "lastUpdateCheck")
-        }.resume()
-        guard let brewURL = URL(string: brewCaskAPIURL) else { return }
-        URLSession.shared.dataTask(with: URLRequest(url: brewURL)) { data, _, _ in
-            guard let data = data,
-                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let ver = obj["version"] as? String else { return }
-            UserDefaults.standard.set(ver, forKey: "brewCaskVersion")
+        if now - d.double(forKey: "forkLastUpdateCheck") < 86400 { return }
+        guard let url = URL(string: formulaURL) else { return }
+        URLSession.shared.dataTask(with: URLRequest(url: url)) { data, _, _ in
+            guard let data = data, let text = String(data: data, encoding: .utf8),
+                  let r = text.range(of: #"/v([0-9]+(\.[0-9]+)*)\.tar\.gz"#, options: .regularExpression) else { return }
+            let ver = String(text[r].dropFirst(2).dropLast(7))
+            UserDefaults.standard.set(ver, forKey: "forkLatestVersion")
+            UserDefaults.standard.set(now, forKey: "forkLastUpdateCheck")
         }.resume()
     }
 
@@ -775,9 +726,9 @@ final class StatusController: NSObject, NSMenuDelegate {
 
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Version \(currentVersion)", action: nil, keyEquivalent: ""))
-        if let latest = UserDefaults.standard.string(forKey: "latestVersion"), versionIsNewer(latest, than: currentVersion) {
+        if let latest = UserDefaults.standard.string(forKey: "forkLatestVersion"), versionIsNewer(latest, than: currentVersion) {
             let width = CGFloat(uiConfig()["boxWidth"] ?? 300)
-            let brewVer = UserDefaults.standard.string(forKey: "brewCaskVersion")
+            let brewVer: String? = latest  // the tap's formula is the only source
             if brewManaged {
                 // Silent until the cask catches up (autobump lag): never offer a command that
                 // would report "already up to date".
@@ -1645,6 +1596,12 @@ final class StatusController: NSObject, NSMenuDelegate {
         return img
     }
 }
+
+// Hook and installer modes (Hooks.swift) run before any Cocoa setup and exit, so they never
+// start a second menu bar copy. Anything else starts the app as before.
+let args = CommandLine.arguments
+if args.count >= 3, args[1] == "--hook" { HookRunner.run(event: args[2]) }
+if args.count >= 2, args[1] == "--install" || args[1] == "--uninstall" { HookInstaller.runCLI(args[1]) }
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)

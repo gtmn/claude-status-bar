@@ -6,6 +6,15 @@ Built so you can tab away during a long "thinking" stretch and still see, at a g
 
 <img width="480" height="383" alt="Screen Recording 2026-07-10 at 12 32 23 AM" src="https://github.com/user-attachments/assets/f5d77b7c-f41d-4276-b28f-e1cf655fd323" />
 
+> [!NOTE]
+> **This is a fork** of [m1ckc3s/claude-status-bar](https://github.com/m1ckc3s/claude-status-bar) with **Node-free hooks**: Claude Code's hooks call the app's own binary (`ClaudeStatusBar --hook <event>`) instead of `node update.js`, and the app wires them into `~/.claude/settings.json` itself (`--install` / `--uninstall`). Upstream needs Node.js; without it, the first launch can't install the hooks and the icon silently never moves. Everything else is upstream 0.4.5. Built on upstream [#20](https://github.com/m1ckc3s/claude-status-bar/pull/20) (native hooks) and the lessons of [#48](https://github.com/m1ckc3s/claude-status-bar/pull/48) (no version-specific paths in hook lines); see [Fork notes](#fork-notes).
+>
+> ```bash
+> brew uninstall --cask claude-status-bar   # if you have upstream's cask
+> brew install gtmn/tap/claude-status-bar-native
+> open "$(brew --prefix)/opt/claude-status-bar-native/Claude Status Bar.app"
+> ```
+
 ## Install
 
 ### Homebrew (recommended)
@@ -77,7 +86,7 @@ The installer merges its hooks into `~/.claude/settings.json` (backing it up fir
 
 ## Requirements
 
-- macOS 12+, [Claude Code](https://claude.com/claude-code) (CLI or the Desktop app), Node.js
+- macOS 12+, [Claude Code](https://claude.com/claude-code) (CLI or the Desktop app); Node.js only for the Claude Code plugin install
 
 ## Troubleshooting
 
@@ -91,6 +100,15 @@ brew uninstall --zap claude-status-bar                                       # r
 ```
 
 Installed manually instead of via brew? Skip the second line and drag the app to the Trash.
+
+## Fork notes
+
+- **Hook lines** look like `if [ -x '<app>/Contents/MacOS/ClaudeStatusBar' ]; then exec '<app>/Contents/MacOS/ClaudeStatusBar' --hook pre; fi`. `exec` makes the binary's parent the `claude` process (the app's liveness check); the `-x` test keeps a Mac without the app quiet when `settings.json` is shared between Macs (dotfiles). A Homebrew copy writes its stable `…/opt/claude-status-bar-native/…` path, never the versioned Cellar one.
+- **The installer** keeps other tools' hooks, replaces upstream's Node hook lines, refuses to touch a `settings.json` that isn't valid JSON, backs it up once (`settings.json.bak-statusbar`), writes through a symlinked `settings.json` instead of replacing the link, and writes nothing when the hooks are already there, so hooks added by hand keep the file exactly as it is. When it does write, keys come out sorted.
+- **The app records its pid** in `~/.claude/statusbar/app.pid`: the hooks run the same binary, so `pgrep -x ClaudeStatusBar` would find the hooks themselves.
+- **Updates** come from the `gtmn/tap` formula (built from source, ad-hoc signed); the menu offers `brew upgrade gtmn/tap/claude-status-bar-native` once the formula has a newer version.
+- **Uninstall:** `"$(brew --prefix)/opt/claude-status-bar-native/Claude Status Bar.app/Contents/MacOS/ClaudeStatusBar" --uninstall`, then `brew uninstall claude-status-bar-native`.
+- **Tests:** `./build.sh && tests/hooks.sh`.
 
 ## Acknowledgements
 
