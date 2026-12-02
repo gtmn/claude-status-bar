@@ -1,0 +1,75 @@
+# Handoff
+
+State of this fork (gtmn/claude-status-bar) and what's open. Upstream: m1ckc3s/claude-status-bar 0.4.5.
+Released through the Homebrew tap `gtmn/tap` as `claude-status-bar-native` (built from source, ad-hoc signed).
+
+## State (2026-12-02)
+
+| Version | What changed |
+|---|---|
+| 0.4.5.1 | Node-free hooks: `ClaudeStatusBar --hook <event>`, `--install`, `--uninstall` (`Sources/Hooks.swift`). |
+| 0.4.5.2 | Transcript fallback for Macs that run no own hooks (`Sources/TranscriptWatcher.swift`); Homebrew `service` block. |
+| 0.4.5.3 | A service copy stays running (Homebrew's `sh.brew.*` label). |
+| 0.4.5.4 | Clicking a desktop session opens that session in the Claude app. |
+
+- Tests: `./build.sh && tests/hooks.sh && tests/transcript.sh` (all pass at 0.4.5.4).
+- `brew test`, `brew audit --strict` and `brew style` pass for the formula.
+- Checked live on a Mac where an organisation policy (`allowManagedHooksOnly`) runs only managed hooks: running as a
+  service, the transcript fallback showed sessions busy, matched each to its `claude` process, showed the yellow
+  dot for a session waiting on AskUserQuestion, and a row click opened that desktop session.
+
+## Decisions and why
+
+- **Hooks run the app's own binary, not Node.** Upstream needs Node.js; without it the first launch can't install
+  the hooks and the icon never moves, silently. Based on upstream #20 (native hooks, defensive installer), brought
+  up to the current `state.d` format; lessons of #48: no version-specific path in hook lines.
+- **Hook lines:** `if [ -x '<app>/…/ClaudeStatusBar' ]; then exec '<app>/…/ClaudeStatusBar' --hook <event>; fi`.
+  - `exec`: the binary's parent is the `claude` process, which the app polls for liveness.
+  - `-x`: a Mac without the app stays quiet when `settings.json` is shared between Macs (dotfiles).
+  - The path is Homebrew's stable `…/opt/claude-status-bar-native/…`, never the versioned Cellar one.
+- **The installer** writes through a symlinked `settings.json` (PR #20 would have replaced the link with a file),
+  and writes nothing when the hooks are already there, so hooks added by hand keep the file's key order.
+- **The app records its pid in `~/.claude/statusbar/app.pid`.** The hooks run the same binary, so
+  `pgrep -x ClaudeStatusBar` (upstream, and PR #20) also finds the hooks themselves.
+- **Transcript fallback:** reads `~/.claude/projects/<folder>/<session>.jsonl` (entry types, tool names, ids,
+  timestamps only) and writes the same `state.d` files the hooks do, marked `"source":"transcript"`.
+  Hook-written files win.
+  - A pending tool call is running or waiting for a permission answer; the transcript can't tell. The session's
+    `claude` process can: a Bash command runs in a child process started after the call; a permission prompt has
+    none.
+  - The dot after 5 s for Bash without a new child and for pending file tools (5 s: auto mode checks a call
+    before it runs); after 1 s for AskUserQuestion and ExitPlanMode.
+  - Web, MCP and subagent calls show as running: they can take long, so no dot rather than a wrong one.
+  - Desktop sessions are matched to their `claude` by `--resume=<id>` in its arguments; terminal sessions by
+    working folder, only when one `claude` runs there.
+- **Service copy doesn't quit itself** (detected by `XPC_SERVICE_NAME` starting `sh.brew.` or `homebrew.mxcl.`):
+  without hooks nothing would reopen it.
+- **Desktop row click:** `claude://code/continue?session=local_<id>`, the link the Claude app's own Dock menu uses
+  (Claude 6.28899.6); it moves the window to the session without importing a copy (upstream's `resume` link
+  imports one, issue #58). `local_<id>` comes from the app's records,
+  `~/Library/Application Support/Claude/claude-code-sessions/<org>/<account>/local_*.json`
+  (`cliSessionId` → `sessionId`). Fallback: raise the app.
+- **Updates** are read from the tap's formula (`raw.githubusercontent.com/gtmn/homebrew-tap/…`), own
+  UserDefaults keys (`forkLatestVersion`), so upstream's cached versions don't count.
+
+## Open
+
+- **Not tested on a Mac where own hooks run.** Check one session there: busy while working, the yellow dot at a
+  permission prompt, resting after the turn.
+- **Limits of the fallback:** a permission prompt on a web fetch or MCP tool shows as running; two terminal
+  sessions in one folder aren't told apart (no pid, so no Bash check).
+- **Terminal rows** still only bring the terminal app forward (upstream #19).
+- **Upstream:** the Node-free hooks could go back as a fresh PR off upstream's `main` (the maintainer asked for
+  one on #20). The plugin install (`hooks/hooks.json`, `hooks/*.js`) is untouched for that reason.
+
+## Releasing
+
+1. Bump the default in `build.sh` (`CSB_VERSION`) and add a CHANGELOG entry; run the tests.
+2. Branch, commit, fast-forward `main`, tag `vX.Y.Z.W`, push over SSH (`git push origin main <branch> <tag>`).
+3. In the tap: point `url` at the new tag with a zero `sha256`, copy the formula into the tapped copy
+   (`brew --repository gtmn/tap`), and run
+   `HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_FROM_API=1 brew fetch --build-from-source gtmn/tap/claude-status-bar-native`;
+   it prints the real checksum.
+4. Set the checksum, `brew style`, commit and push the tap; reset the tapped copy (`git checkout`, `git pull`).
+5. `brew upgrade --build-from-source gtmn/tap/claude-status-bar-native`, `brew test …`,
+   `brew services restart claude-status-bar-native`.
