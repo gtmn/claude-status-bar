@@ -1006,8 +1006,22 @@ final class StatusController: NSObject, NSMenuDelegate {
     // (re-verified 2026-08-08, Claude 1.26832.0 — see the ROADMAP desktop section, issue #58).
     // CLI session: bring its terminal APP to the front (zero permission). Targeting the exact
     // window/tab needs a one-time Automation grant, deferred to the opt-in build (issue #19).
+    //
+    // Fork: the Claude app (6.x) now has its own link to an existing session, the one its Dock menu
+    // uses: claude://code/continue?session=local_<id>. It moves the window to that session (no
+    // imported copy). The app's local_<id> for our session id (the CLI's) is in its session records,
+    // ~/Library/Application Support/Claude/claude-code-sessions/<org>/<account>/local_<id>.json
+    // ("sessionId", "cliSessionId"). Unknown session or older app: raise the app as before.
     func openSession(_ id: String, entrypoint: String, termProgram: String) {
-        if entrypoint == "claude-desktop" { openClaude(); return }
+        if entrypoint == "claude-desktop" {
+            if let local = desktopSessionID(forCLISession: id),
+               let url = URL(string: "claude://code/continue?session=\(local)") {
+                NSWorkspace.shared.open(url)
+            } else {
+                openClaude()
+            }
+            return
+        }
         // Map TERM_PROGRAM to a name `open -a` understands; most terminals match verbatim.
         let app: String
         switch termProgram {
@@ -1024,6 +1038,29 @@ final class StatusController: NSObject, NSMenuDelegate {
         try? p.run()
     }
 
+
+    // The desktop app's own id (local_…) for a CLI session id, from its session records.
+    func desktopSessionID(forCLISession id: String) -> String? {
+        let root = (NSHomeDirectory() as NSString).appendingPathComponent("Library/Application Support/Claude/claude-code-sessions")
+        let fm = FileManager.default
+        let needle = Data(id.utf8)
+        for org in (try? fm.contentsOfDirectory(atPath: root)) ?? [] {
+            let orgDir = (root as NSString).appendingPathComponent(org)
+            for account in (try? fm.contentsOfDirectory(atPath: orgDir)) ?? [] {
+                let dir = (orgDir as NSString).appendingPathComponent(account)
+                for f in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] where f.hasPrefix("local_") && f.hasSuffix(".json") {
+                    let path = (dir as NSString).appendingPathComponent(f)
+                    guard let data = fm.contents(atPath: path), data.range(of: needle) != nil,
+                          let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                          o["cliSessionId"] as? String == id || o["lastAssistantCliSessionId"] as? String == id,
+                          let local = o["sessionId"] as? String,
+                          local.range(of: "^local_[A-Za-z0-9-]{1,64}$", options: .regularExpression) != nil else { continue }
+                    return local
+                }
+            }
+        }
+        return nil
+    }
 
     @objc func chooseColor(_ sender: NSMenuItem) {
         guard let sys = sender.representedObject as? Bool else { return }

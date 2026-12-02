@@ -3,6 +3,11 @@
 All notable changes to Claude Status Bar are documented here. This project follows
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.5.4] - 2026-12-02 (fork: gtmn/claude-status-bar)
+
+### Changed
+- **Clicking a desktop session opens that session** in the Claude app, not just the app: the app's own `claude://code/continue?session=local_<id>` link (what its Dock menu uses), with the `local_<id>` looked up from the app's session records. Falls back to raising the app.
+
 ## [0.4.5.3] - 2026-12-02 (fork: gtmn/claude-status-bar)
 
 ### Fixed
