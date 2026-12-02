@@ -44,7 +44,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 # The formula passes its version; a checkout build reports the fork's current one.
-sed -i '' "s/__VERSION__/${CSB_VERSION:-0.4.5.2}/g" "$APP/Contents/Info.plist"
+sed -i '' "s/__VERSION__/${CSB_VERSION:-0.4.5.3}/g" "$APP/Contents/Info.plist"
 
 # The app icon and sound.
 mkdir -p "$APP/Contents/Resources"

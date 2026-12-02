@@ -3,6 +3,11 @@
 All notable changes to Claude Status Bar are documented here. This project follows
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.5.3] - 2026-12-02 (fork: gtmn/claude-status-bar)
+
+### Fixed
+- **A service copy no longer quits itself.** Current Homebrew names its services `sh.brew.<formula>`, not `homebrew.mxcl.<formula>`, so 0.4.5.2 didn't see it ran as one and quit once neither the Claude app nor a session was open.
+
 ## [0.4.5.2] - 2026-12-02 (fork: gtmn/claude-status-bar)
 
 ### Added

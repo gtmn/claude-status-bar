@@ -327,7 +327,11 @@ final class StatusController: NSObject, NSMenuDelegate {
     let transcriptWatcher = TranscriptWatcher()
     // Started by launchd as a Homebrew service: nothing would reopen the app after a self-quit on a Mac
     // without hooks (they are what launch it), so a service copy stays.
-    let runsAsService = (ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] ?? "").hasPrefix("homebrew.mxcl.")
+    // launchd names the job in XPC_SERVICE_NAME: `sh.brew.<formula>` (current Homebrew) or `homebrew.mxcl.<formula>`.
+    let runsAsService: Bool = {
+        let name = ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] ?? ""
+        return name.hasPrefix("sh.brew.") || name.hasPrefix("homebrew.mxcl.")
+    }()
     var notNeededSince: Date?
     let launchGrace: TimeInterval = 5   // settle time after launch before we may quit
     let idleQuitDelay: TimeInterval = 3 // "not needed" must persist this long before quitting
