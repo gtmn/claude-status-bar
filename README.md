@@ -6,6 +6,11 @@ Built so you can tab away during a long "thinking" stretch and still see, at a g
 
 <img width="480" height="383" alt="Screen Recording 2026-07-10 at 12 32 23 AM" src="https://github.com/user-attachments/assets/f5d77b7c-f41d-4276-b28f-e1cf655fd323" />
 
+> [!WARNING]
+> **Mostly written with AI.** This fork's changes were built largely with AI coding tools and
+> reviewed lightly, with no security audit. It adds hooks to `~/.claude/settings.json` that run
+> its binary on every Claude Code event; `--uninstall` removes them.
+
 > [!NOTE]
 > **This is a fork** of [m1ckc3s/claude-status-bar](https://github.com/m1ckc3s/claude-status-bar) with **Node-free hooks**: Claude Code's hooks call the app's own binary (`ClaudeStatusBar --hook <event>`) instead of `node update.js`, and the app wires them into `~/.claude/settings.json` itself (`--install` / `--uninstall`). Upstream needs Node.js; without it, the first launch can't install the hooks and the icon silently never moves. Everything else is upstream 0.4.5. Built on upstream [#20](https://github.com/m1ckc3s/claude-status-bar/pull/20) (native hooks) and the lessons of [#48](https://github.com/m1ckc3s/claude-status-bar/pull/48) (no version-specific paths in hook lines); see [Fork notes](#fork-notes).
 >
