@@ -52,6 +52,8 @@ Released through the Homebrew tap `gtmn/tap` as `claude-status-bar-native` (buil
   - The transcript fallback parsed transcripts of hook sessions (about 50 ms each) before it checked for a hook's file.
     It now checks first, and takes the session's pid and folder from that file.
   - Old and new side by side, 4 simulated hook sessions: 9-17% before, 0.4-1.5% after.
+  - Live with about 25 real hook sessions: 17.5% (0.4.5.4, 20 s) and 2.8% (0.4.5.5, 40 s). `sample` shows the rest is
+    checking the session files on disk, not drawing or parsing.
 - **Service copy doesn't quit itself** (detected by `XPC_SERVICE_NAME` starting `sh.brew.` or `homebrew.mxcl.`):
   without hooks nothing would reopen it.
 - **Desktop row click:** `claude://code/continue?session=local_<id>`, the link the Claude app's own Dock menu uses
@@ -64,9 +66,8 @@ Released through the Homebrew tap `gtmn/tap` as `claude-status-bar-native` (buil
 
 ## Open
 
-- **Real hook sessions with the new build:** hooks were seen writing the session files on such a Mac (2026-12-23), but the
-  icon was only checked with simulated sessions. Check one real session there: busy while working, the yellow dot at a
-  permission prompt, resting after the turn.
+- **Yellow dot with real hook sessions:** 0.4.5.5 was checked live (2026-12-24, about 25 hook sessions, one display):
+  the icon shows and animates. Still to see there: the yellow dot at a real permission prompt, resting after the turn.
 - **Several displays:** the timer fallback was only tested by forcing it on one display. Whether the layer's animation
   also shows on a second menu bar is unknown; if it does, the fallback can go.
 - **Limits of the fallback:** a permission prompt on a web fetch or MCP tool shows as running; two terminal
@@ -83,7 +84,8 @@ Released through the Homebrew tap `gtmn/tap` as `claude-status-bar-native` (buil
    (`brew --repository gtmn/tap`), and run
    `HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_FROM_API=1 brew fetch --build-from-source gtmn/tap/claude-status-bar-native`;
    it prints the real checksum.
-4. Set the checksum, `brew style`, commit and push the tap; reset the tapped copy (`git checkout`, `git pull`).
+4. Set the checksum, `brew style` (not at the same time as `brew audit`; `audit` with `HOMEBREW_NO_INSTALL_FROM_API=1`
+   clones all of homebrew/core, 1.5 GB), commit and push the tap; reset the tapped copy (`git checkout`, `git pull`).
 5. `brew upgrade --build-from-source gtmn/tap/claude-status-bar-native`, `brew test …`,
    `brew services restart claude-status-bar-native` - only where `brew services list` shows it started; elsewhere
    quit the app and open it again (`restart` would add a login item).
