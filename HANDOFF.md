@@ -3,7 +3,7 @@
 State of this fork (gtmn/claude-status-bar) and what's open. Upstream: m1ckc3s/claude-status-bar 0.4.5.
 Released through the Homebrew tap `gtmn/tap` as `claude-status-bar-native` (built from source, ad-hoc signed).
 
-## State (2026-12-02)
+## State (2026-12-24)
 
 | Version | What changed |
 |---|---|
@@ -11,10 +11,10 @@ Released through the Homebrew tap `gtmn/tap` as `claude-status-bar-native` (buil
 | 0.4.5.2 | Transcript fallback for Macs that run no own hooks (`Sources/TranscriptWatcher.swift`); Homebrew `service` block. |
 | 0.4.5.3 | A service copy stays running (Homebrew's `sh.brew.*` label). |
 | 0.4.5.4 | Clicking a desktop session opens that session in the Claude app. |
+| 0.4.5.5 | Much less CPU: macOS plays the icon, transcripts of hook sessions aren't read (see "CPU" below). |
 
-- Unreleased, branch `claude/less-idle-cpu` (2026-12-23): much less CPU (see "CPU" below).
 - Tests: `./build.sh && tests/hooks.sh && tests/transcript.sh && tests/watcher.sh`, and `tests/animation.sh` (needs no
-  build). All pass on that branch.
+  build). All pass at 0.4.5.5.
 - `brew test`, `brew audit --strict` and `brew style` pass for the formula.
 - Checked live on a Mac where an organisation policy (`allowManagedHooksOnly`) runs only managed hooks: running as a
   service, the transcript fallback showed sessions busy, matched each to its `claude` process, showed the yellow
@@ -85,4 +85,5 @@ Released through the Homebrew tap `gtmn/tap` as `claude-status-bar-native` (buil
    it prints the real checksum.
 4. Set the checksum, `brew style`, commit and push the tap; reset the tapped copy (`git checkout`, `git pull`).
 5. `brew upgrade --build-from-source gtmn/tap/claude-status-bar-native`, `brew test …`,
-   `brew services restart claude-status-bar-native`.
+   `brew services restart claude-status-bar-native` - only where `brew services list` shows it started; elsewhere
+   quit the app and open it again (`restart` would add a login item).
