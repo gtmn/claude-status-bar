@@ -3,6 +3,15 @@
 All notable changes to Claude Status Bar are documented here. This project follows
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] (fork: gtmn/claude-status-bar)
+
+### Changed
+- **The animated icon costs next to nothing.** macOS now plays the frames itself instead of the app redrawing the menu bar item up to 24 times a second. Looks and speed are unchanged. With several displays connected the app still draws each frame, because each menu bar there shows a snapshot of the item.
+
+### Fixed
+- **Transcripts of sessions that hooks cover are no longer read.** The transcript fallback parsed up to 512 KB on every change and then dropped the result.
+- **A hook session's `claude` process is no longer matched to another session** in the same folder.
+
 ## [0.4.5.4] - 2026-12-02 (fork: gtmn/claude-status-bar)
 
 ### Changed

@@ -217,6 +217,7 @@ final class TranscriptWatcher {
         var summary = TranscriptSummary()
         var lastWritten = ""
         var pid: pid_t = 0     // its `claude` process once matched; a session never moves to another
+        var reads = 0          // times its transcript was parsed (the expensive part; see runCLI)
     }
     private var tracked: [String: Tracked] = [:]           // session id -> transcript
     private struct ClaudeProc { let args: [String]; let term: String; let cwd: String }
@@ -293,12 +294,15 @@ final class TranscriptWatcher {
         ((try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date)?.timeIntervalSince1970
     }
 
-    // A state file we may write: absent, or written by this watcher. A hook-written file wins.
-    private func ownsOrFree(_ id: String) -> Bool {
+    // The session's hook-written state file (empty if unreadable), or nil when there's none: no file,
+    // or one this watcher wrote. A hook-written file wins, so only without one may the watcher write.
+    private func hookState(_ id: String) -> [String: Any]? {
         let path = SB.stateFile(id)
-        guard FileManager.default.fileExists(atPath: path) else { return true }
-        return SB.readJSON(path)["source"] as? String == "transcript"
+        guard FileManager.default.fileExists(atPath: path) else { return nil }
+        let state = SB.readJSON(path)
+        return state["source"] as? String == "transcript" ? nil : state
     }
+    private func ownsOrFree(_ id: String) -> Bool { hookState(id) == nil }
 
     private func evaluate() {
         let now = Date().timeIntervalSince1970
@@ -313,6 +317,13 @@ final class TranscriptWatcher {
         }
         // Desktop sessions name their session in the arguments (--resume=<id>); terminal sessions are
         // matched by folder, only when exactly one unclaimed `claude` runs there.
+        // A hook's file names its process, so those are taken before anything is matched.
+        var hooked: [String: [String: Any]] = [:]
+        for id in tracked.keys {
+            guard let state = hookState(id) else { continue }
+            hooked[id] = state
+            if let pid = state["pid"] as? Int, pid > 0 { tracked[id]?.pid = pid_t(pid) }
+        }
         var claimed = Set(tracked.values.map(\.pid).filter { $0 > 0 })
         for (id, var t) in tracked {
             if t.pid > 0, !alive.contains(t.pid) {
@@ -320,16 +331,20 @@ final class TranscriptWatcher {
                 tracked[id] = nil; continue
             }
             guard let m = mtime(t.path) else { tracked[id] = nil; continue }
-            if m != t.mtime {
+            // Parsing is the expensive part (up to 512 KB, about 50 ms), and nothing of it is used while a
+            // hook covers the session. `mtime` stays as it was, so it's read once the hook's file is gone.
+            if hooked[id] == nil, m != t.mtime {
                 t.mtime = m
                 t.summary = Transcript.summarize(Transcript.tailLines(t.path))
+                t.reads += 1
             }
             if t.pid == 0 {
                 let free = claudes.filter { !claimed.contains($0.pid) }
                 if let c = free.first(where: { c in procCache[c.pid]?.args.contains(where: { $0.contains(id) }) == true }) {
                     t.pid = c.pid
-                } else if !t.summary.cwd.isEmpty {
-                    let here = free.filter { procCache[$0.pid]?.cwd == t.summary.cwd }
+                } else {
+                    let cwd = hooked[id].map { $0["cwd"] as? String ?? "" } ?? t.summary.cwd
+                    let here = cwd.isEmpty ? [] : free.filter { procCache[$0.pid]?.cwd == cwd }
                     if here.count == 1 { t.pid = here[0].pid }
                 }
                 if t.pid > 0 { claimed.insert(t.pid) }
@@ -337,7 +352,7 @@ final class TranscriptWatcher {
             // Unmatched and quiet for a while: no longer followed (the app prunes an idle file itself).
             if t.pid == 0, now - m > Self.recent { tracked[id] = nil; continue }
             tracked[id] = t
-            guard ownsOrFree(id) else { continue }
+            guard hooked[id] == nil else { continue }
 
             let pendingAt = t.summary.pending.last?.at ?? now
             let childSince: Bool? = t.pid == 0 ? nil
@@ -345,7 +360,7 @@ final class TranscriptWatcher {
             guard let r = Transcript.decide(t.summary, now: now, childSince: childSince) else { continue }
 
             let key = "\(r.state)|\(r.label)|\(r.tool)|\(Int(r.startedAt))|\(t.pid)"
-            guard key != t.lastWritten else { continue }
+            guard key != t.lastWritten, ownsOrFree(id) else { continue }   // a hook may have written meanwhile
             let cwd = t.summary.cwd
             let obj: [String: Any] = [
                 "state": r.state, "label": r.label, "tool": r.tool,
@@ -360,5 +375,15 @@ final class TranscriptWatcher {
             }
             tracked[id]?.lastWritten = key
         }
+    }
+
+    // `--transcript-watch`: one pass over $HOME's transcripts, then "<session>|<times parsed>|<pid>"
+    // for each one followed, for tests.
+    static func runCLI() -> Never {
+        let w = TranscriptWatcher()
+        w.initialScan()
+        w.evaluate()
+        for (id, t) in w.tracked.sorted(by: { $0.key < $1.key }) { print("\(id)|\(t.reads)|\(t.pid)") }
+        exit(0)
     }
 }

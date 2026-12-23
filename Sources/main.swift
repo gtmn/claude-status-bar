@@ -318,9 +318,13 @@ final class StatusController: NSObject, NSMenuDelegate {
     let claudeDesktopBundleID = "com.anthropic.claudefordesktop"
 
     var pollTimer: Timer?
-    var animTimer: Timer?
-    var frameIdx = 0
-    var markOutro = false
+    lazy var animator: IconAnimator? = statusItem.button.map { b in
+        IconAnimator(button: b) { [weak self] in
+            guard let self else { return }
+            self.show(self.restingImage(color: self.activeColor))
+            self.applyTitle()
+        }
+    }
 
     let launchedAt = Date()
     // Transcript fallback for Macs where Claude Code doesn't run your own hooks (TranscriptWatcher.swift).
@@ -1082,9 +1086,7 @@ final class StatusController: NSObject, NSMenuDelegate {
         UserDefaults.standard.set(raw, forKey: "animStyle")
         iconCache.removeAll()
         loadMarkConfig()
-        animTimer?.invalidate(); animTimer = nil // recreate at the new style's fps
-        markOutro = false
-        frameIdx = 0
+        animator?.stop() // recreate with the new style's frames
         evaluate()
     }
 
@@ -1373,48 +1375,33 @@ final class StatusController: NSObject, NSMenuDelegate {
         self.startedAt = startedAt
 
         if animate {
-            markOutro = false
-            if animTimer == nil {
-                let t = Timer(timeInterval: 1.0 / fps, repeats: true) { [weak self] _ in self?.animStep() }
-                RunLoop.main.add(t, forMode: .common)
-                animTimer = t
-            }
+            let plan = AnimationPlan(bodyCount: frameCount, loopStart: loopStart,
+                                     totalCount: animStyle == .mark ? markSequence.count : frameCount,
+                                     advance: animStyle == .mark ? markAdvance : 1, fps: fps)
+            animator?.run(plan, key: "\(animStyle.rawValue)|\(color == nil)") { [unowned self] in self.iconImage(color: color, frame: $0) }
         } else if dot {
-            markOutro = false
-            animTimer?.invalidate(); animTimer = nil
-            frameIdx = 0
-            button.image = dotIcon(color: color)
-        } else if markOutro {
-            ()
-        } else if animStyle == .mark, animTimer != nil, frameIdx >= markLoopStart {
-            markOutro = true
-            frameIdx = markBodyCount
-        } else {
-            animTimer?.invalidate(); animTimer = nil
-            frameIdx = 0
-            button.image = restingIcon(color: color)
+            animator?.stop()
+            show(dotImage(color: color))
+        } else if animator?.finish() != true {
+            show(restingImage(color: color))
         }
-        applyTitle()
-        if button.image == nil { button.image = dot ? dotIcon(color: color) : restingIcon(color: color) }
+        applyTitle() // also refreshes the elapsed clock
+        animator?.place()
     }
 
-    func animStep() {
-        frameIdx += (animStyle == .mark ? markAdvance : 1)
-        if markOutro {
-            if frameIdx >= markSequence.count - 1 {
-                markOutro = false
-                animTimer?.invalidate(); animTimer = nil
-                frameIdx = 0
-                statusItem.button?.image = restingIcon(color: activeColor)
-                applyTitle()
-                return
-            }
-        } else if frameIdx >= frameCount {
-            let body = max(1, frameCount - loopStart)
-            frameIdx = loopStart + (frameIdx - loopStart) % body
-        }
-        statusItem.button?.image = iconImage(color: activeColor, frame: frameIdx)
-        applyTitle() // refresh the elapsed clock
+    // Any new image costs a redraw, and this runs on every tick: only set one that differs.
+    func show(_ image: NSImage) {
+        if statusItem.button?.image !== image { statusItem.button?.image = image }
+    }
+
+    func restingImage(color: NSColor?) -> NSImage { cachedIcon("rest|\(color == nil)") { restingIcon(color: color) } }
+    func dotImage(color: NSColor?) -> NSImage { cachedIcon("dot|\(color == nil)") { dotIcon(color: color) } }
+
+    func cachedIcon(_ key: String, _ make: () -> NSImage) -> NSImage {
+        if let hit = iconCache[key] { return hit }
+        let img = make()
+        iconCache[key] = img
+        return img
     }
 
     func applyTitle() {
@@ -1654,6 +1641,7 @@ let args = CommandLine.arguments
 if args.count >= 3, args[1] == "--hook" { HookRunner.run(event: args[2]) }
 if args.count >= 2, args[1] == "--install" || args[1] == "--uninstall" { HookInstaller.runCLI(args[1]) }
 if args.count >= 2, args[1] == "--transcript-state" { Transcript.runCLI(args) }
+if args.count >= 2, args[1] == "--transcript-watch" { TranscriptWatcher.runCLI() }
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)

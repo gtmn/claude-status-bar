@@ -12,7 +12,9 @@ Released through the Homebrew tap `gtmn/tap` as `claude-status-bar-native` (buil
 | 0.4.5.3 | A service copy stays running (Homebrew's `sh.brew.*` label). |
 | 0.4.5.4 | Clicking a desktop session opens that session in the Claude app. |
 
-- Tests: `./build.sh && tests/hooks.sh && tests/transcript.sh` (all pass at 0.4.5.4).
+- Unreleased, branch `claude/less-idle-cpu` (2026-12-23): much less CPU (see "CPU" below).
+- Tests: `./build.sh && tests/hooks.sh && tests/transcript.sh && tests/watcher.sh`, and `tests/animation.sh` (needs no
+  build). All pass on that branch.
 - `brew test`, `brew audit --strict` and `brew style` pass for the formula.
 - Checked live on a Mac where an organisation policy (`allowManagedHooksOnly`) runs only managed hooks: running as a
   service, the transcript fallback showed sessions busy, matched each to its `claude` process, showed the yellow
@@ -42,6 +44,14 @@ Released through the Homebrew tap `gtmn/tap` as `claude-status-bar-native` (buil
   - Web, MCP and subagent calls show as running: they can take long, so no dot rather than a wrong one.
   - Desktop sessions are matched to their `claude` by `--resume=<id>` in its arguments; terminal sessions by
     working folder, only when one `claude` runs there.
+- **CPU (2026-12-23).** On a Mac with working hooks and about 20 sessions the app used 14-18% of a core while something
+  worked. Two causes, measured with `sample` and `ps -M`:
+  - Setting `button.image` per frame makes AppKit redraw the item and its menu bar snapshot (about 7% of a core at
+    15 fps in a bare test app, 0.02% when Core Animation plays the frames). `Sources/IconAnimation.swift` hands all
+    frames to a layer above an empty image. With several displays it falls back to a timer.
+  - The transcript fallback parsed transcripts of hook sessions (about 50 ms each) before it checked for a hook's file.
+    It now checks first, and takes the session's pid and folder from that file.
+  - Old and new side by side, 4 simulated hook sessions: 9-17% before, 0.4-1.5% after.
 - **Service copy doesn't quit itself** (detected by `XPC_SERVICE_NAME` starting `sh.brew.` or `homebrew.mxcl.`):
   without hooks nothing would reopen it.
 - **Desktop row click:** `claude://code/continue?session=local_<id>`, the link the Claude app's own Dock menu uses
@@ -54,8 +64,11 @@ Released through the Homebrew tap `gtmn/tap` as `claude-status-bar-native` (buil
 
 ## Open
 
-- **Not tested on a Mac where own hooks run.** Check one session there: busy while working, the yellow dot at a
+- **Real hook sessions with the new build:** hooks were seen writing the session files on such a Mac (2026-12-23), but the
+  icon was only checked with simulated sessions. Check one real session there: busy while working, the yellow dot at a
   permission prompt, resting after the turn.
+- **Several displays:** the timer fallback was only tested by forcing it on one display. Whether the layer's animation
+  also shows on a second menu bar is unknown; if it does, the fallback can go.
 - **Limits of the fallback:** a permission prompt on a web fetch or MCP tool shows as running; two terminal
   sessions in one folder aren't told apart (no pid, so no Bash check).
 - **Terminal rows** still only bring the terminal app forward (upstream #19).
