@@ -61,6 +61,7 @@ Released through the Homebrew tap `gtmn/tap` as `claude-status-bar-native` (buil
   - 0.4.5.4, 0.4.5.5 and new side by side, 25 simulated hook sessions, icons visible, share of one core: 10 working, icon
     only: 21.5%, 1.6%, 0.6%; all resting: 3.0%, 1.2%, 0.13%; 10 working with text and clock: 28%, 3.3%, 2.2% (what's left
     there is mostly the title's redraw each second).
+  - Live with 22 real hook sessions, 5 working: 2.1% (0.4.5.5, 20 s) and 0.3-0.4% (0.4.5.6, 2 x 20 s).
   - Reaction: about 0.05 s instead of 0.1-0.4 s. Slower: Esc 1.1-1.6 s on average (was 0.2-0.3 s), an ended process 0.6 s
     (0.2 s), both at most about 2.4 s.
 - **Service copy doesn't quit itself** (detected by `XPC_SERVICE_NAME` starting `sh.brew.` or `homebrew.mxcl.`):
@@ -96,6 +97,6 @@ Released through the Homebrew tap `gtmn/tap` as `claude-status-bar-native` (buil
    it prints the real checksum.
 4. Set the checksum, `brew style` (not at the same time as `brew audit`; `audit` with `HOMEBREW_NO_INSTALL_FROM_API=1`
    clones all of homebrew/core, 1.5 GB), commit and push the tap; reset the tapped copy (`git checkout`, `git pull`).
-5. `brew upgrade --build-from-source gtmn/tap/claude-status-bar-native`, `brew test …`,
+5. Without `HOMEBREW_NO_INSTALL_FROM_API` (it makes `upgrade` clone all of homebrew/core too): `brew upgrade --build-from-source gtmn/tap/claude-status-bar-native`, `brew test …`,
    `brew services restart claude-status-bar-native` - only where `brew services list` shows it started; elsewhere
    quit the app and open it again (`restart` would add a login item).
