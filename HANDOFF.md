@@ -13,9 +13,8 @@ Released through the Homebrew tap `gtmn/tap` as `claude-status-bar-native` (buil
 | 0.4.5.4 | Clicking a desktop session opens that session in the Claude app. |
 | 0.4.5.5 | Much less CPU: macOS plays the icon, transcripts of hook sessions aren't read (see "CPU" below). |
 | 0.4.5.6 | Told about session changes instead of polling: the icon reacts at once, less CPU. |
+| 0.4.5.7 | Transcript fallback: one pass is one step, only new lines are read, ended sessions stay gone (see "The fallback's step" below). |
 
-- On `main` after 0.4.5.6, not released: one pass of the transcript fallback is one step, with four fixes (see
-  "The fallback's step" below).
 - Tests: `./build.sh && tests/hooks.sh && tests/transcript.sh && tests/watcher.sh`, and `tests/step.sh`,
   `tests/animation.sh` and `tests/folder.sh` (need no build). All pass (2026-12-24).
 - **Testing and merging:** the tests run locally (no CI). Work happens on a branch `claude/<topic>`; `main` is

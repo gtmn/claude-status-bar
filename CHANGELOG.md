@@ -3,7 +3,7 @@
 All notable changes to Claude Status Bar are documented here. This project follows
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased] (fork: gtmn/claude-status-bar)
+## [0.4.5.7] - 2026-12-24 (fork: gtmn/claude-status-bar)
 
 All of this is about Macs where the transcript fallback runs, because Claude Code runs no hooks of yours there.
 

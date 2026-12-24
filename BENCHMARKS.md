@@ -8,6 +8,7 @@ What the app costs while Claude Code works, and how fast the icon reacts, over t
 | 0.4.5.4 | Before: the app redrew the icon for every frame and read the transcripts of all sessions. |
 | 0.4.5.5 | macOS plays the icon's frames; transcripts of sessions that hooks cover aren't read. |
 | 0.4.5.6 | macOS tells the app about session changes instead of a look every 0.4 s; cheaper file checks. |
+| 0.4.5.7 | Without hooks: only the added lines of a transcript are read. |
 
 ## CPU, side by side
 
@@ -23,10 +24,10 @@ With text and clock, what's left is mostly the menu bar item's redraw each secon
 
 ## CPU without hooks (transcript fallback)
 
-0.4.5.6 and the version after it (not released yet), side by side under one load: 25 sessions, once covered by hooks,
-once by the fallback only. Default settings. Load average 13-16.
+0.4.5.6 and 0.4.5.7, side by side under one load: 25 sessions, once covered by hooks, once by the fallback only.
+Default settings. Load average 13-16.
 
-| | 0.4.5.6 | After it |
+| | 0.4.5.6 | 0.4.5.7 |
 |---|---|---|
 | Fallback, 10 of 25 working (2 x 15 s) | 14.4%, 12.5% | **0.66%, 0.87%** |
 | Fallback, all resting (2 x 20 s) | 0.12%, 0.16% | 0.15%, 0.18% |
