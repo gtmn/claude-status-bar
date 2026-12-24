@@ -52,18 +52,12 @@ Released through the Homebrew tap `gtmn/tap` as `claude-status-bar-native` (buil
     frames to a layer above an empty image. With several displays it falls back to a timer.
   - The transcript fallback parsed transcripts of hook sessions (about 50 ms each) before it checked for a hook's file.
     It now checks first, and takes the session's pid and folder from that file.
-  - Old and new side by side, 4 simulated hook sessions: 9-17% before, 0.4-1.5% after.
-  - Live with about 25 real hook sessions: 17.5% (0.4.5.4, 20 s) and 2.8% (0.4.5.5, 40 s). `sample` shows the rest is
-    checking the session files on disk, not drawing or parsing.
+  - Figures: [BENCHMARKS.md](BENCHMARKS.md).
 - **Told about changes instead of polling (0.4.5.6, 2026-12-24).** `FolderWatch` on `state.d` runs `tick()`. A full tick
   every 2 s covers what no file change tells: Esc, an ended process, a missed change. Faster timers run only while the menu
   is open (0.4 s) or the clock shows (0.5 s).
-  - 0.4.5.4, 0.4.5.5 and new side by side, 25 simulated hook sessions, icons visible, share of one core: 10 working, icon
-    only: 21.5%, 1.6%, 0.6%; all resting: 3.0%, 1.2%, 0.13%; 10 working with text and clock: 28%, 3.3%, 2.2% (what's left
-    there is mostly the title's redraw each second).
-  - Live with 22 real hook sessions, 5 working: 2.1% (0.4.5.5, 20 s) and 0.3-0.4% (0.4.5.6, 2 x 20 s).
-  - Reaction: about 0.05 s instead of 0.1-0.4 s. Slower: Esc 1.1-1.6 s on average (was 0.2-0.3 s), an ended process 0.6 s
-    (0.2 s), both at most about 2.4 s.
+  - Slower on purpose: Esc and a process that ends without a word wait for that 2 s tick. Figures for all three versions, and
+    how they were measured: [BENCHMARKS.md](BENCHMARKS.md).
 - **Service copy doesn't quit itself** (detected by `XPC_SERVICE_NAME` starting `sh.brew.` or `homebrew.mxcl.`):
   without hooks nothing would reopen it.
 - **Desktop row click:** `claude://code/continue?session=local_<id>`, the link the Claude app's own Dock menu uses

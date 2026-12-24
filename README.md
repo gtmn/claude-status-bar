@@ -116,7 +116,8 @@ Installed manually instead of via brew? Skip the second line and drag the app to
 - **Without hooks** (an organisation policy such as `allowManagedHooksOnly` runs only managed hooks): the app reads the transcripts Claude Code writes anyway (`~/.claude/projects/<folder>/<session>.jsonl`, only entry types, tool names and timestamps; nothing kept or sent) and writes the same session files the hooks would. Menu switch **Watch transcripts**, on by default; a session a hook writes for is left to the hook. A pending tool call is running or waiting for your permission answer; the transcript can't tell, so the app checks the session's `claude` process: a Bash command runs in a child process, a permission prompt has none (yellow dot after 5 s, the time auto mode takes to check a call). File tools pending 5 s and AskUserQuestion / ExitPlanMode also show the dot. Not covered: a permission prompt on a web fetch or MCP tool (shown as running), and two terminal sessions in one folder (matched only when one `claude` runs there; desktop sessions name theirs).
 - **Clicking a desktop session** opens that session in the Claude app (its own `claude://code/continue?session=local_<id>` link, the id looked up in `~/Library/Application Support/Claude/claude-code-sessions/`), not just the app. Terminal sessions still raise their terminal app.
 - **Run it as a service** where hooks don't run (nothing else opens it there): `brew services start claude-status-bar-native` starts it now and at every login, and a service copy doesn't quit itself.
-- **Tests:** `./build.sh && tests/hooks.sh && tests/transcript.sh`.
+- **CPU:** about 0.6% of one core with 10 of 25 sessions working, 0.13% while they rest (0.4.5.4: 21% and 3%). How that was measured: [BENCHMARKS.md](BENCHMARKS.md).
+- **Tests:** `./build.sh && tests/hooks.sh && tests/transcript.sh && tests/watcher.sh`, and `tests/animation.sh` and `tests/folder.sh` (need no build).
 
 ## Acknowledgements
 
