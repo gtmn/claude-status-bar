@@ -12,9 +12,10 @@ Released through the Homebrew tap `gtmn/tap` as `claude-status-bar-native` (buil
 | 0.4.5.3 | A service copy stays running (Homebrew's `sh.brew.*` label). |
 | 0.4.5.4 | Clicking a desktop session opens that session in the Claude app. |
 | 0.4.5.5 | Much less CPU: macOS plays the icon, transcripts of hook sessions aren't read (see "CPU" below). |
+| 0.4.5.6 | Told about session changes instead of polling: the icon reacts at once, less CPU. |
 
 - Tests: `./build.sh && tests/hooks.sh && tests/transcript.sh && tests/watcher.sh`, and `tests/animation.sh` and
-  `tests/folder.sh` (need no build). All pass on `claude/event-driven-state`.
+  `tests/folder.sh` (need no build). All pass at 0.4.5.6.
 - `brew test`, `brew audit --strict` and `brew style` pass for the formula.
 - Checked live on a Mac where an organisation policy (`allowManagedHooksOnly`) runs only managed hooks: running as a
   service, the transcript fallback showed sessions busy, matched each to its `claude` process, showed the yellow
@@ -54,7 +55,7 @@ Released through the Homebrew tap `gtmn/tap` as `claude-status-bar-native` (buil
   - Old and new side by side, 4 simulated hook sessions: 9-17% before, 0.4-1.5% after.
   - Live with about 25 real hook sessions: 17.5% (0.4.5.4, 20 s) and 2.8% (0.4.5.5, 40 s). `sample` shows the rest is
     checking the session files on disk, not drawing or parsing.
-- **Told about changes instead of polling (2026-12-24, after 0.4.5.5).** `FolderWatch` on `state.d` runs `tick()`. A full tick
+- **Told about changes instead of polling (0.4.5.6, 2026-12-24).** `FolderWatch` on `state.d` runs `tick()`. A full tick
   every 2 s covers what no file change tells: Esc, an ended process, a missed change. Faster timers run only while the menu
   is open (0.4 s) or the clock shows (0.5 s).
   - 0.4.5.4, 0.4.5.5 and new side by side, 25 simulated hook sessions, icons visible, share of one core: 10 working, icon
@@ -74,8 +75,7 @@ Released through the Homebrew tap `gtmn/tap` as `claude-status-bar-native` (buil
 
 ## Open
 
-- **Change-driven updates** (branch `claude/event-driven-state`, 2026-12-24, not released): not yet run with real sessions, and
-  the open menu's live clocks weren't checked by eye.
+- **Open menu in 0.4.5.6:** its live clocks run on a new timer and weren't checked by eye.
 - **Yellow dot with real hook sessions:** 0.4.5.5 was checked live (2026-12-24, about 25 hook sessions, one display):
   the icon shows and animates. Still to see there: the yellow dot at a real permission prompt, resting after the turn.
 - **Several displays:** the timer fallback was only tested by forcing it on one display. Whether the layer's animation
