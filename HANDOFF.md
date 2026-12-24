@@ -13,8 +13,8 @@ Released through the Homebrew tap `gtmn/tap` as `claude-status-bar-native` (buil
 | 0.4.5.4 | Clicking a desktop session opens that session in the Claude app. |
 | 0.4.5.5 | Much less CPU: macOS plays the icon, transcripts of hook sessions aren't read (see "CPU" below). |
 
-- Tests: `./build.sh && tests/hooks.sh && tests/transcript.sh && tests/watcher.sh`, and `tests/animation.sh` (needs no
-  build). All pass at 0.4.5.5.
+- Tests: `./build.sh && tests/hooks.sh && tests/transcript.sh && tests/watcher.sh`, and `tests/animation.sh` and
+  `tests/folder.sh` (need no build). All pass on `claude/event-driven-state`.
 - `brew test`, `brew audit --strict` and `brew style` pass for the formula.
 - Checked live on a Mac where an organisation policy (`allowManagedHooksOnly`) runs only managed hooks: running as a
   service, the transcript fallback showed sessions busy, matched each to its `claude` process, showed the yellow
@@ -54,6 +54,14 @@ Released through the Homebrew tap `gtmn/tap` as `claude-status-bar-native` (buil
   - Old and new side by side, 4 simulated hook sessions: 9-17% before, 0.4-1.5% after.
   - Live with about 25 real hook sessions: 17.5% (0.4.5.4, 20 s) and 2.8% (0.4.5.5, 40 s). `sample` shows the rest is
     checking the session files on disk, not drawing or parsing.
+- **Told about changes instead of polling (2026-12-24, after 0.4.5.5).** `FolderWatch` on `state.d` runs `tick()`. A full tick
+  every 2 s covers what no file change tells: Esc, an ended process, a missed change. Faster timers run only while the menu
+  is open (0.4 s) or the clock shows (0.5 s).
+  - 0.4.5.4, 0.4.5.5 and new side by side, 25 simulated hook sessions, icons visible, share of one core: 10 working, icon
+    only: 21.5%, 1.6%, 0.6%; all resting: 3.0%, 1.2%, 0.13%; 10 working with text and clock: 28%, 3.3%, 2.2% (what's left
+    there is mostly the title's redraw each second).
+  - Reaction: about 0.05 s instead of 0.1-0.4 s. Slower: Esc 1.1-1.6 s on average (was 0.2-0.3 s), an ended process 0.6 s
+    (0.2 s), both at most about 2.4 s.
 - **Service copy doesn't quit itself** (detected by `XPC_SERVICE_NAME` starting `sh.brew.` or `homebrew.mxcl.`):
   without hooks nothing would reopen it.
 - **Desktop row click:** `claude://code/continue?session=local_<id>`, the link the Claude app's own Dock menu uses
@@ -66,6 +74,8 @@ Released through the Homebrew tap `gtmn/tap` as `claude-status-bar-native` (buil
 
 ## Open
 
+- **Change-driven updates** (branch `claude/event-driven-state`, 2026-12-24, not released): not yet run with real sessions, and
+  the open menu's live clocks weren't checked by eye.
 - **Yellow dot with real hook sessions:** 0.4.5.5 was checked live (2026-12-24, about 25 hook sessions, one display):
   the icon shows and animates. Still to see there: the yellow dot at a real permission prompt, resting after the turn.
 - **Several displays:** the timer fallback was only tested by forcing it on one display. Whether the layer's animation

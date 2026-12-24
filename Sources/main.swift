@@ -317,7 +317,12 @@ final class StatusController: NSObject, NSMenuDelegate {
     let stateDir = (NSHomeDirectory() as NSString).appendingPathComponent(".claude/statusbar/state.d")
     let claudeDesktopBundleID = "com.anthropic.claudefordesktop"
 
+    // Hooks write a file per session: a change there runs tick() at once. The slow timer covers what no
+    // file change tells (Esc, an ended process, a missed change); the fast ones run only while needed.
+    var stateWatch: FolderWatch?
     var pollTimer: Timer?
+    var menuTimer: Timer?    // the open menu's rows and clocks
+    var clockTimer: Timer?   // the clock next to the icon
     lazy var animator: IconAnimator? = statusItem.button.map { b in
         IconAnimator(button: b) { [weak self] in
             guard let self else { return }
@@ -373,7 +378,7 @@ final class StatusController: NSObject, NSMenuDelegate {
         }
     }
     var sessions: [String: Session] = [:]  // id -> latest parsed per-session state
-    var fileMTimes: [String: Date] = [:]   // "<id>.json" -> last-parsed mtime (re-parse only on change)
+    var fileMTimes: [String: Double] = [:]   // "<id>.json" -> last-parsed mtime (re-parse only on change)
     var gitHeadCache: [String: String] = [:]  // cwd -> resolved HEAD path ("" = confirmed non-git)
     var prevState: [String: String] = [:]  // id -> previous raw state per session
     var menuIsOpen = false                  // refresh the dropdown's per-session timers only while open
@@ -385,7 +390,7 @@ final class StatusController: NSObject, NSMenuDelegate {
     // Tinted frames are deterministic per (style, frame, color); rebuilding one per animation
     // step re-rasterized identical images at fps. Cleared when the style or color changes.
     var iconCache: [String: NSImage] = [:]
-    var turnLineCache: [String: (mtime: Date?, line: String?)] = [:]
+    var turnLineCache: [String: (mtime: Double?, line: String?)] = [:]
     var desktopRunning = false
 
     let brand = NSColor(srgbRed: 0.851, green: 0.467, blue: 0.341, alpha: 1) // #d97757, Anthropic's official "Orange" accent
@@ -517,9 +522,12 @@ final class StatusController: NSObject, NSMenuDelegate {
         menu.delegate = self
         statusItem.menu = menu
         render(label: "", color: iconColor, animate: false, startedAt: 0)
-        let t = Timer(timeInterval: 0.4, repeats: true) { [weak self] _ in self?.tick() }
-        RunLoop.main.add(t, forMode: .common)
-        pollTimer = t
+        try? FileManager.default.createDirectory(atPath: stateDir, withIntermediateDirectories: true)
+        stateWatch = FolderWatch(stateDir) { [weak self] in self?.tick() }
+        pollTimer = every(2, tolerance: 0.4) { [weak self] in
+            self?.stateWatch?.check()
+            self?.tick()
+        }
         tick()
         observeDesktopApp()
         try? FileManager.default.removeItem(atPath: (NSHomeDirectory() as NSString).appendingPathComponent(".claude/statusbar/quit-intent"))
@@ -612,13 +620,16 @@ final class StatusController: NSObject, NSMenuDelegate {
 
     // MARK: menu
 
-    // The poll timer runs in .common mode, so it keeps firing while the menu tracks; we use that
-    // to live-update the per-session elapsed clocks. menuNeedsUpdate rebuilds the rows on each open.
+    // While the menu is open, tick() runs often enough to keep the per-session elapsed clocks live.
+    // menuNeedsUpdate rebuilds the rows on each open.
     func menuWillOpen(_ menu: NSMenu) {
         menuIsOpen = true
+        menuTimer?.invalidate()
+        menuTimer = every(0.4) { [weak self] in self?.tick() }
     }
     func menuDidClose(_ menu: NSMenu) {
         menuIsOpen = false
+        menuTimer?.invalidate(); menuTimer = nil
         sessionMenuItems.removeAll()
     }
 
@@ -1092,6 +1103,14 @@ final class StatusController: NSObject, NSMenuDelegate {
 
     // MARK: state polling
 
+    // In .common mode, so it also fires while the menu is open.
+    func every(_ interval: Double, tolerance: Double = 0, _ act: @escaping () -> Void) -> Timer {
+        let t = Timer(timeInterval: interval, repeats: true) { _ in act() }
+        t.tolerance = tolerance
+        RunLoop.main.add(t, forMode: .common)
+        return t
+    }
+
     func tick() {
         checkLifecycle()
         reloadSessions()
@@ -1116,8 +1135,7 @@ final class StatusController: NSObject, NSMenuDelegate {
         }
         for f in files {
             let full = (stateDir as NSString).appendingPathComponent(f)
-            guard let attrs = try? fm.attributesOfItem(atPath: full),
-                  let m = attrs[.modificationDate] as? Date else { continue }
+            guard let m = SB.mtime(full) else { continue }
             if fileMTimes[f] == m { continue }
             fileMTimes[f] = m
             guard let data = fm.contents(atPath: full),
@@ -1246,7 +1264,8 @@ final class StatusController: NSObject, NSMenuDelegate {
             let pa = priority(of: a.eff), pb = priority(of: b.eff)
             return pa == pb ? a.ts < b.ts : pa < pb
         }
-        statusItem.button?.toolTip = lead.map(sessionMenuLine)  // names repo + surface + state on hover
+        let tip = lead.map(sessionMenuLine)  // names repo + surface + state on hover
+        if statusItem.button?.toolTip != tip { statusItem.button?.toolTip = tip }
 
         guard let lead = lead else { renderResting(); return }
         switch lead.eff {
@@ -1268,7 +1287,7 @@ final class StatusController: NSObject, NSMenuDelegate {
     // time was 8KB of file I/O per session at 2.5 Hz. Transcripts only grow when text streams
     // (~20s apart), so gate the read on mtime.
     func cachedLastTurnLine(_ path: String) -> String? {
-        let m = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+        let m = SB.mtime(path)
         if let hit = turnLineCache[path], hit.mtime == m { return hit.line }
         let line = lastTurnLine(ofFileAt: path)
         turnLineCache[path] = (m, line)
@@ -1387,6 +1406,11 @@ final class StatusController: NSObject, NSMenuDelegate {
         }
         applyTitle() // also refreshes the elapsed clock
         animator?.place()
+        if showTimer, startedAt > 0 {
+            if clockTimer == nil { clockTimer = every(0.5) { [weak self] in self?.applyTitle() } }
+        } else {
+            clockTimer?.invalidate(); clockTimer = nil
+        }
     }
 
     // Any new image costs a redraw, and this runs on every tick: only set one that differs.

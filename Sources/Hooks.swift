@@ -42,6 +42,14 @@ enum SB {
         (stateDir as NSString).appendingPathComponent("\(id).json")
     }
 
+    // When a file last changed (unix seconds), nil without one. Plain stat: FileManager's
+    // attributesOfItem also reads every extended attribute, too slow for something done this often.
+    static func mtime(_ path: String) -> Double? {
+        var st = stat()
+        guard stat(path, &st) == 0 else { return nil }
+        return Double(st.st_mtimespec.tv_sec) + Double(st.st_mtimespec.tv_nsec) / 1e9
+    }
+
     // Temp file + rename in the same folder, so the polling app never reads a half-written file.
     @discardableResult
     static func atomicWrite(_ data: Data, to path: String) -> Bool {

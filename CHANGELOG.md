@@ -3,6 +3,12 @@
 All notable changes to Claude Status Bar are documented here. This project follows
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] (fork: gtmn/claude-status-bar)
+
+### Changed
+- **The icon reacts at once.** The app is told when a session's file changes (about 0.05 s) instead of looking 2.5 times a second (up to 0.4 s). Pressing Esc and a session that ends without a word are noticed by a check every 2 seconds, so those can take up to 2 seconds.
+- **Less CPU, above all while sessions rest.** Change times are read with a plain `stat`, hook files are read again only when they changed, and processes are listed only when a session has no hook.
+
 ## [0.4.5.5] - 2026-12-24 (fork: gtmn/claude-status-bar)
 
 ### Changed

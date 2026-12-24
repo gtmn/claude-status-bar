@@ -33,6 +33,19 @@ import Cocoa
         check("a template is white in a dark menu bar", corners(.black, template: true, dark: true) == Array(repeating: [255, 255, 255, 255], count: 4))
         check("a template is black in a light menu bar", corners(.black, template: true, dark: false) == Array(repeating: [0, 0, 0, 255], count: 4))
 
+        // The menu bar resizes the button some time after its text changed: the icon moves along at once.
+        if NSScreen.screens.count <= 1 {
+            let button = NSStatusBarButton(frame: NSRect(x: 0, y: 0, width: 30, height: 24))
+            button.imagePosition = .imageOnly
+            let animator = IconAnimator(button: button) {}
+            animator.run(web, key: "k") { _ in NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in true } }
+            func midX() -> CGFloat { button.layer?.sublayers?.first { $0.animation(forKey: "loop") != nil }?.frame.midX ?? -1 }
+            let before = midX()
+            button.setFrameSize(NSSize(width: 60, height: 24))
+            check("the icon follows the button's size (\(before) -> \(midX()))", abs(before - 15) <= 1 && abs(midX() - 30) <= 1)
+            animator.stop()
+        }
+
         print(fails == 0 ? "\nall passed" : "\n\(fails) failed")
         exit(fails == 0 ? 0 : 1)
     }

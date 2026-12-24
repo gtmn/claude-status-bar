@@ -47,11 +47,19 @@ final class IconAnimator {
     private var frameTimer: Timer?
     private var endTimer: Timer?
     private var blanks: [String: NSImage] = [:]
+    private var resized: NSObjectProtocol?
 
     init(button: NSStatusBarButton, onEnd: @escaping () -> Void) {
         self.button = button
         self.onEnd = onEnd
+        // The menu bar resizes the button some time after its text changed.
+        button.postsFrameChangedNotifications = true
+        resized = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: button, queue: nil) { [weak self] _ in
+            self?.place()
+        }
     }
+
+    deinit { resized.map(NotificationCenter.default.removeObserver) }
 
     private var dark: Bool { button.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
 

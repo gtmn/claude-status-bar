@@ -1,6 +1,7 @@
 #!/bin/bash
 # Tests which transcripts the watcher (Sources/TranscriptWatcher.swift) reads, in a throwaway HOME,
-# through `ClaudeStatusBar --transcript-watch` (one pass; prints "<session>|<times parsed>|<pid>").
+# through `ClaudeStatusBar --transcript-watch` (one pass; prints "<session>|<times parsed>|<pid>"
+# and "processes|<times all processes were listed>").
 # Run after ./build.sh:  tests/watcher.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -41,6 +42,7 @@ HOOK="{\"state\":\"thinking\",\"sessionId\":\"hooked\",\"cwd\":\"$ROOT/work\",\"
 state hooked "$HOOK"
 OUT="$("$BIN" --transcript-watch)"
 expect "a hook covers the session: its transcript isn't read" "$(line hooked)" "hooked|0|$CLAUDE_PID"
+expect "hooks cover every session: processes aren't listed" "$(line processes)" "processes|0"
 expect "a hook covers the session: its state file is untouched" "$(<"$STATE/hooked.json")" "$HOOK"
 
 # Both run in the same folder; the one claude there is the hook session's. Dictionary order varies
@@ -53,6 +55,15 @@ reset; transcript nopid
 state nopid "{\"state\":\"thinking\",\"sessionId\":\"nopid\",\"cwd\":\"$ROOT/work\",\"pid\":0}"
 OUT="$("$BIN" --transcript-watch)"
 expect "a hook file without a pid: matched by folder, still not read" "$(line nopid)" "nopid|0|$CLAUDE_PID"
+
+reset; transcript gone
+state gone "{\"state\":\"thinking\",\"sessionId\":\"gone\",\"cwd\":\"$ROOT/work\",\"pid\":99999999}"
+OUT="$("$BIN" --transcript-watch)"
+expect "a hook session whose process ended: no longer followed" "$OUT" "processes|0"
+
+reset; transcript hooked; state hooked "$HOOK"; transcript other
+OUT="$("$BIN" --transcript-watch)"
+expect "one session without a hook: processes are listed once" "$(line processes)" "processes|1"
 
 echo
 if (( fails )); then echo "$fails failed"; exit 1; fi

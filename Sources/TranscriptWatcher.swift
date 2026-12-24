@@ -222,6 +222,8 @@ final class TranscriptWatcher {
     private var tracked: [String: Tracked] = [:]           // session id -> transcript
     private struct ClaudeProc { let args: [String]; let term: String; let cwd: String }
     private var procCache: [pid_t: ClaudeProc] = [:]
+    private var hookFiles: [String: (mtime: Double, state: [String: Any])] = [:]   // read again only when changed
+    private var listings = 0   // times all processes were listed (see runCLI)
 
     var enabled: Bool {
         get { UserDefaults.standard.object(forKey: "watchTranscripts") as? Bool ?? true }
@@ -290,23 +292,35 @@ final class TranscriptWatcher {
         if tracked[id] == nil { tracked[id] = Tracked(path: path) }
     }
 
-    private func mtime(_ path: String) -> Double? {
-        ((try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date)?.timeIntervalSince1970
-    }
+    private func mtime(_ path: String) -> Double? { SB.mtime(path) }
 
     // The session's hook-written state file (empty if unreadable), or nil when there's none: no file,
     // or one this watcher wrote. A hook-written file wins, so only without one may the watcher write.
     private func hookState(_ id: String) -> [String: Any]? {
         let path = SB.stateFile(id)
-        guard FileManager.default.fileExists(atPath: path) else { return nil }
-        let state = SB.readJSON(path)
+        guard let m = SB.mtime(path) else { hookFiles[id] = nil; return nil }
+        let state = hookFiles[id].flatMap { $0.mtime == m ? $0.state : nil } ?? SB.readJSON(path)
+        hookFiles[id] = (m, state)
         return state["source"] as? String == "transcript" ? nil : state
     }
     private func ownsOrFree(_ id: String) -> Bool { hookState(id) == nil }
 
     private func evaluate() {
         let now = Date().timeIntervalSince1970
-        guard !tracked.isEmpty else { return }
+        // A hook's file names its process, so those are taken before anything is matched.
+        var hooked: [String: [String: Any]] = [:]
+        for id in tracked.keys {
+            guard let state = hookState(id) else { continue }
+            hooked[id] = state
+            if let pid = state["pid"] as? Int, pid > 0 { tracked[id]?.pid = pid_t(pid) }
+        }
+        // Hooks cover these fully: only follow them while their process lives. Listing all processes is
+        // for the others.
+        for (id, t) in tracked where hooked[id] != nil && t.pid > 0 {
+            if kill(t.pid, 0) != 0, errno == ESRCH { tracked[id] = nil }
+        }
+        guard tracked.contains(where: { hooked[$0.key] == nil || $0.value.pid == 0 }) else { return }
+        listings += 1
         let procs = Procs.all()
         let claudes = procs.filter { $0.name == "claude" }
         let alive = Set(procs.map(\.pid))
@@ -317,13 +331,6 @@ final class TranscriptWatcher {
         }
         // Desktop sessions name their session in the arguments (--resume=<id>); terminal sessions are
         // matched by folder, only when exactly one unclaimed `claude` runs there.
-        // A hook's file names its process, so those are taken before anything is matched.
-        var hooked: [String: [String: Any]] = [:]
-        for id in tracked.keys {
-            guard let state = hookState(id) else { continue }
-            hooked[id] = state
-            if let pid = state["pid"] as? Int, pid > 0 { tracked[id]?.pid = pid_t(pid) }
-        }
         var claimed = Set(tracked.values.map(\.pid).filter { $0 > 0 })
         for (id, var t) in tracked {
             if t.pid > 0, !alive.contains(t.pid) {
@@ -378,12 +385,13 @@ final class TranscriptWatcher {
     }
 
     // `--transcript-watch`: one pass over $HOME's transcripts, then "<session>|<times parsed>|<pid>"
-    // for each one followed, for tests.
+    // for each one followed and "processes|<times all were listed>", for tests.
     static func runCLI() -> Never {
         let w = TranscriptWatcher()
         w.initialScan()
         w.evaluate()
         for (id, t) in w.tracked.sorted(by: { $0.key < $1.key }) { print("\(id)|\(t.reads)|\(t.pid)") }
+        print("processes|\(w.listings)")
         exit(0)
     }
 }
