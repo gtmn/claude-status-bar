@@ -1,7 +1,7 @@
 #!/bin/bash
-# Tests which transcripts the watcher (Sources/TranscriptWatcher.swift) reads, in a throwaway HOME,
-# through `ClaudeStatusBar --transcript-watch` (one pass; prints "<session>|<times parsed>|<pid>"
-# and "processes|<times all processes were listed>").
+# Tests one pass of the transcript fallback with real files and processes (Sources/TranscriptWatcher.swift),
+# in a throwaway HOME, through `ClaudeStatusBar --transcript-watch` (prints "<session>|<pid>").
+# What a pass decides, and several in a row: tests/step.sh.
 # Run after ./build.sh:  tests/watcher.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -32,38 +32,23 @@ reset() { rm -f "$STATE"/* "$PROJECT"/*; }
 
 transcript plain
 OUT="$("$BIN" --transcript-watch)"
-expect "no hook: the transcript is read and matched to its claude" "$(line plain)" "plain|1|$CLAUDE_PID"
+expect "no hook: the transcript is matched to its claude" "$(line plain)" "plain|$CLAUDE_PID"
 expect "no hook: the watcher writes the session's state" "$(grep -c '"source":"transcript"' "$STATE/plain.json")" "1"
+echo '{"source":"transcript"}' > "$STATE/plain.json"
 OUT="$("$BIN" --transcript-watch)"
-expect "the watcher's own state file: still read" "$(line plain)" "plain|1|$CLAUDE_PID"
+expect "the watcher's own state file: written again" "$(grep -c '"state":"thinking"' "$STATE/plain.json")" "1"
 
 reset; transcript hooked
 HOOK="{\"state\":\"thinking\",\"sessionId\":\"hooked\",\"cwd\":\"$ROOT/work\",\"pid\":$CLAUDE_PID}"
 state hooked "$HOOK"
 OUT="$("$BIN" --transcript-watch)"
-expect "a hook covers the session: its transcript isn't read" "$(line hooked)" "hooked|0|$CLAUDE_PID"
-expect "hooks cover every session: processes aren't listed" "$(line processes)" "processes|0"
+expect "a hook covers the session: matched by the hook's pid" "$(line hooked)" "hooked|$CLAUDE_PID"
 expect "a hook covers the session: its state file is untouched" "$(<"$STATE/hooked.json")" "$HOOK"
-
-# Both run in the same folder; the one claude there is the hook session's. Dictionary order varies
-# between runs, so look a few times.
-transcript other; got=""
-for _ in 1 2 3 4 5; do rm -f "$STATE/other.json"; OUT="$("$BIN" --transcript-watch)"; got+="$(line other) "; done
-expect "a hook session's claude isn't given to another session" "$got" "other|1|0 other|1|0 other|1|0 other|1|0 other|1|0 "
-
-reset; transcript nopid
-state nopid "{\"state\":\"thinking\",\"sessionId\":\"nopid\",\"cwd\":\"$ROOT/work\",\"pid\":0}"
-OUT="$("$BIN" --transcript-watch)"
-expect "a hook file without a pid: matched by folder, still not read" "$(line nopid)" "nopid|0|$CLAUDE_PID"
 
 reset; transcript gone
 state gone "{\"state\":\"thinking\",\"sessionId\":\"gone\",\"cwd\":\"$ROOT/work\",\"pid\":99999999}"
 OUT="$("$BIN" --transcript-watch)"
-expect "a hook session whose process ended: no longer followed" "$OUT" "processes|0"
-
-reset; transcript hooked; state hooked "$HOOK"; transcript other
-OUT="$("$BIN" --transcript-watch)"
-expect "one session without a hook: processes are listed once" "$(line processes)" "processes|1"
+expect "a hook session whose process ended: no longer followed" "$OUT" ""
 
 echo
 if (( fails )); then echo "$fails failed"; exit 1; fi
