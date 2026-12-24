@@ -59,7 +59,7 @@ expect "two calls, one answered: the other is pending" 9 no "permission|Awaiting
 expect "end_turn: done" 30 no "done|Done||0"
 
 { prompt 0 "hi"; tooluse 1 t1 Bash; echo "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"[Request interrupted by user for tool use]\"}]},\"timestamp\":\"$(ts 5)\",\"isSidechain\":false}"; } > "$F"
-expect "interrupted: done" 30 no "done|Done||0"
+expect "interrupted: idle" 30 no "idle|||0"
 
 { prompt 0 "hi"; tooluse 1 t1 Bash; result 2 t1; tooluse 3 s1 Edit true; } > "$F"
 expect "subagent (sidechain) lines are ignored" 30 unknown "thinking|Thinking…||$T0"

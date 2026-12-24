@@ -117,7 +117,7 @@ Installed manually instead of via brew? Skip the second line and drag the app to
 - **Clicking a desktop session** opens that session in the Claude app (its own `claude://code/continue?session=local_<id>` link, the id looked up in `~/Library/Application Support/Claude/claude-code-sessions/`), not just the app. Terminal sessions still raise their terminal app.
 - **Run it as a service** where hooks don't run (nothing else opens it there): `brew services start claude-status-bar-native` starts it now and at every login, and a service copy doesn't quit itself.
 - **CPU:** about 0.6% of one core with 10 of 25 sessions working, 0.13% while they rest (0.4.5.4: 21% and 3%). How that was measured: [BENCHMARKS.md](BENCHMARKS.md).
-- **Tests:** `./build.sh && tests/hooks.sh && tests/transcript.sh && tests/watcher.sh`, and `tests/animation.sh` and `tests/folder.sh` (need no build).
+- **Tests:** `./build.sh && tests/hooks.sh && tests/transcript.sh && tests/watcher.sh`, and `tests/step.sh`, `tests/animation.sh` and `tests/folder.sh` (need no build).
 
 ## Acknowledgements
 

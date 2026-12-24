@@ -8,15 +8,16 @@ import Foundation
 // MARK: - Transcript summary (tested via --transcript-state, tests/transcript.sh)
 
 struct TranscriptSummary {
-    var ended = false            // end_turn, an interruption, or the turn's stop summary
-    var promptAt: Double = 0     // last real prompt
+    enum Turn { case running, finished, interrupted }   // finished: end_turn or the turn's stop summary
+    var turn = Turn.running
+    var promptAt: Double = 0     // last real prompt, 0 when it's further back than was read
     var pending: [(id: String, name: String, at: Double)] = []
     var lastAt: Double = 0       // last turn entry (prompt, assistant, result)
     var cwd = ""
     var entrypoint = ""
-    var sawTurn = false          // any prompt/assistant/result entry in the window
+    var sawTurn = false          // any prompt/assistant/result entry so far
 
-    // Folds transcript lines (oldest first) into what the state needs.
+    // Folds the next transcript lines (oldest first) into what the state needs.
     mutating func add(_ lines: [Substring]) {
         for line in lines {
             // Cheap pre-filter: skip the big bookkeeping lines without parsing them.
@@ -32,7 +33,7 @@ struct TranscriptSummary {
 
             switch type {
             case "user":
-                if d["isMeta"] as? Bool == true { continue }
+                if d["isMeta"] as? Bool == true || d["isCompactSummary"] as? Bool == true { continue }
                 let content = msg?["content"]
                 var text = content as? String ?? ""
                 var results: [String] = []
@@ -43,23 +44,23 @@ struct TranscriptSummary {
                 sawTurn = true; lastAt = max(lastAt, at)
                 if !results.isEmpty {
                     pending.removeAll { results.contains($0.id) }
-                    ended = false
+                    turn = .running
                 } else if text.contains("[Request interrupted by user") {
-                    ended = true; pending.removeAll()
+                    turn = .interrupted; pending.removeAll()
                 } else if !text.isEmpty {
-                    promptAt = at; ended = false; pending.removeAll()
+                    promptAt = at; turn = .running; pending.removeAll()
                 }
             case "assistant":
                 sawTurn = true; lastAt = max(lastAt, at)
-                ended = false
+                turn = .running
                 for b in msg?["content"] as? [[String: Any]] ?? [] where b["type"] as? String == "tool_use" {
                     guard let id = b["id"] as? String else { continue }
                     pending.removeAll { $0.id == id }
                     pending.append((id, b["name"] as? String ?? "", at))
                 }
-                if msg?["stop_reason"] as? String == "end_turn", pending.isEmpty { ended = true }
+                if msg?["stop_reason"] as? String == "end_turn", pending.isEmpty { turn = .finished }
             case "system":
-                if d["subtype"] as? String == "stop_hook_summary", pending.isEmpty { ended = true }
+                if d["subtype"] as? String == "stop_hook_summary", pending.isEmpty, turn == .running { turn = .finished }
             default: break
             }
         }
@@ -87,11 +88,15 @@ enum Transcript {
 
     // childSince: nil = unknown (no process matched), else whether the session's `claude` has a
     // child process started since the pending call (a running command).
+    // startedAt 0 shows no timer: better than a wrong one when the prompt wasn't seen.
     static func decide(_ s: TranscriptSummary, now: Double, childSince: Bool?) -> (state: String, label: String, tool: String, startedAt: Double)? {
         guard s.sawTurn else { return nil }
-        if s.ended { return ("done", "Done", "", 0) }
-        let startedAt = s.promptAt > 0 ? s.promptAt : s.lastAt
-        guard let p = s.pending.last else { return ("thinking", "Thinking…", "", startedAt) }
+        switch s.turn {
+        case .finished: return ("done", "Done", "", 0)
+        case .interrupted: return ("idle", "", "", 0)   // like a hook session after Esc: at rest, no completion sound
+        case .running: break
+        }
+        guard let p = s.pending.last else { return ("thinking", "Thinking…", "", s.promptAt) }
         let age = now - p.at
         let label = HookRunner.toolLabels[p.name] ?? "Using tool"
         if asking.contains(p.name), age >= 1 { return ("permission", "Waiting for you", p.name, 0) }
@@ -99,7 +104,7 @@ enum Transcript {
             if instant.contains(p.name) { return ("permission", "Awaiting permission", p.name, 0) }
             if p.name == "Bash", childSince == false { return ("permission", "Awaiting permission", p.name, 0) }
         }
-        return ("tool", label, p.name, startedAt)
+        return ("tool", label, p.name, s.promptAt)
     }
 }
 
@@ -111,6 +116,7 @@ protocol TranscriptWorld {
     func stateFile(_ id: String) -> [String: Any]?      // the session's file in state.d, nil without one
     func isAlive(_ pid: pid_t) -> Bool
     func claudes() -> [ClaudeProcess]                   // every running `claude`
+    func hookedPids() -> Set<pid_t>                     // the processes all hook files in state.d name
     func modified(_ path: String) -> Double?            // unix seconds, nil without the file
     func lines(_ path: String, after: UInt64?) -> TranscriptLines
 }
@@ -120,6 +126,7 @@ struct ClaudeProcess {
     var session = ""                 // the session it was started for, "" when it doesn't say
     var cwd = ""
     var term = ""
+    var nested = false               // runs inside another `claude`: its search tool, or a `claude -p` it started
     var childStarts: [Double] = []   // when each of its child processes started
 }
 
@@ -141,60 +148,118 @@ struct FollowedSessions {
 
     struct Session {
         var path: String
-        var modified: Double = 0
+        var modified: Double = 0            // the transcript's, when last looked at
+        var readTo: UInt64?                 // how far it was read
         var summary = TranscriptSummary()
         var lastWritten = ""
-        var pid: pid_t = 0     // its `claude` process once matched; a session never moves to another
+        var pid: pid_t = 0                  // its `claude` once matched; it never moves to another while that runs
+        var hooked = false                  // a hook's file covered it in the last pass
+        // Set once a hook removed its file or its `claude` ended. It's remembered because its transcript may
+        // still be touched, and `claude` may go on without it (/clear).
+        var endedAt: Double?
+        var endedByHook = false
+
+        // A newer prompt shows that it goes on. Without its `claude` any newer turn entry does: a process that
+        // ended writes nothing, so another one has the session.
+        var resumed: Bool { endedAt.map { summary.promptAt > $0 || (!endedByHook && summary.lastAt > $0) } ?? false }
+
+        mutating func read(_ m: Double, _ world: TranscriptWorld) {
+            guard m != modified else { return }
+            let new = world.lines(path, after: readTo)
+            let promptAt = summary.promptAt
+            if new.fromStart { summary = TranscriptSummary() }
+            summary.add(new.lines)
+            if summary.promptAt == 0 { summary.promptAt = promptAt }
+            (modified, readTo) = (m, new.end)
+        }
+        mutating func end(_ now: Double, byHook: Bool, _ world: TranscriptWorld) {
+            (endedAt, endedByHook, hooked, pid, lastWritten) = (now, byHook, false, 0, "")
+            modified = world.modified(path) ?? 0   // read again only once it changes
+        }
     }
     private(set) var sessions: [String: Session] = [:]     // session id -> transcript
 
-    mutating func follow(_ id: String, path: String) {
-        if sessions[id] == nil { sessions[id] = Session(path: path) }
+    mutating func follow(_ id: String, path: String, world: TranscriptWorld) {
+        guard let s = sessions[id] else { sessions[id] = Session(path: path); return }
+        // The same session in another project folder: the newer transcript counts.
+        guard s.path != path, world.modified(path) ?? 0 > world.modified(s.path) ?? 0 else { return }
+        (sessions[id]!.path, sessions[id]!.modified, sessions[id]!.readTo) = (path, 0, nil)
     }
 
     static func isOwn(_ file: [String: Any]) -> Bool { file["source"] as? String == "transcript" }
 
     mutating func step(now: Double, world: TranscriptWorld) -> [StateChange] {
-        // A hook-written file wins, and it names its process, so those are taken before anything is matched.
-        var hooked: [String: [String: Any]] = [:]
-        for id in sessions.keys {
-            guard let file = world.stateFile(id), !Self.isOwn(file) else { continue }
-            hooked[id] = file
-            if let pid = file["pid"] as? Int, pid > 0 { sessions[id]?.pid = pid_t(pid) }
-        }
-        for (id, s) in sessions where hooked[id] != nil && s.pid > 0 && !world.isAlive(s.pid) { sessions[id] = nil }
-        guard sessions.contains(where: { hooked[$0.key] == nil || $0.value.pid == 0 }) else { return [] }
-
-        let claudes = world.claudes()
-        var claimed = Set(sessions.values.map(\.pid).filter { $0 > 0 })
-        var changes: [StateChange] = []
+        // Hooks first: their file wins, names the session's process, and its removal ends the session.
+        var hooked: [String: [String: Any]] = [:], own: Set<String> = []
         for (id, var s) in sessions {
-            if s.pid > 0, hooked[id] == nil, !claudes.contains(where: { $0.pid == s.pid }) { sessions[id] = nil; continue }
-            guard let m = world.modified(s.path) else { sessions[id] = nil; continue }
-            if hooked[id] == nil, m != s.modified {
-                s.modified = m
-                s.summary = TranscriptSummary()
-                s.summary.add(world.lines(s.path, after: nil).lines)
+            let file = world.stateFile(id)
+            if let file, !Self.isOwn(file) {
+                hooked[id] = file
+                if !s.hooked { s = Session(path: s.path, pid: s.pid, hooked: true) }   // nothing read so far counts
+                if let pid = file["pid"] as? Int, pid > 0 { s.pid = pid_t(pid) }
+                if s.pid > 0, !world.isAlive(s.pid) { s.end(now, byHook: false, world) }
+            } else {
+                if file != nil { own.insert(id) }
+                if s.hooked { s.end(now, byHook: true, world) }
             }
-            if s.pid == 0 {
-                let free = claudes.filter { !claimed.contains($0.pid) }
-                if let c = free.first(where: { $0.session == id }) {
-                    s.pid = c.pid
-                } else {
-                    let cwd = hooked[id].map { $0["cwd"] as? String ?? "" } ?? s.summary.cwd
-                    let here = cwd.isEmpty ? [] : free.filter { $0.cwd == cwd }
-                    if here.count == 1 { s.pid = here[0].pid }
-                }
-                if s.pid > 0 { claimed.insert(s.pid) }
-            }
-            if s.pid == 0, now - m > Self.recent { sessions[id] = nil; continue }
             sessions[id] = s
+        }
+
+        // Ended ones wait for a sign that they go on.
+        for (id, var s) in sessions where hooked[id] == nil {
+            guard let end = s.endedAt else { continue }
+            guard let m = world.modified(s.path), now - max(m, end) <= Self.recent else { sessions[id] = nil; continue }
+            s.read(m, world)
+            if s.resumed { s.endedAt = nil }
+            sessions[id] = s
+        }
+
+        // Hooks cover the rest: no need to list processes.
+        guard sessions.contains(where: { $0.value.endedAt == nil && (hooked[$0.key] == nil || $0.value.pid == 0) }) else { return [] }
+        let claudes = Dictionary(world.claudes().map { ($0.pid, $0) }, uniquingKeysWith: { a, _ in a })
+
+        var modified: [String: Double] = [:]
+        for (id, var s) in sessions where s.endedAt == nil {
+            guard let m = world.modified(s.path) else { sessions[id] = nil; continue }
+            if hooked[id] == nil {
+                if s.pid > 0, claudes[s.pid] == nil, !world.isAlive(s.pid) {
+                    // Its `claude` ended; one started for the same session takes over.
+                    if claudes.values.contains(where: { $0.session == id }) { s.pid = 0 } else { s.end(now, byHook: false, world) }
+                }
+                if s.endedAt == nil { s.read(m, world) }
+            }
+            if s.endedAt == nil { modified[id] = m }
+            sessions[id] = s
+        }
+
+        // Which `claude` is whose: the one that names the session, else the only one left in its folder.
+        // The newest session chooses first.
+        let unmatched = modified.filter { sessions[$0.key]?.pid == 0 }.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map(\.key)
+        let taken = unmatched.isEmpty ? [] : world.hookedPids().union(sessions.values.map(\.pid))
+        var free = claudes.filter { !taken.contains($0.key) }
+        for id in unmatched {
+            guard let c = free.values.first(where: { $0.session == id }) else { continue }
+            sessions[id]?.pid = c.pid; free[c.pid] = nil
+        }
+        for id in unmatched where sessions[id]?.pid == 0 {
+            let cwd = hooked[id].map { $0["cwd"] as? String ?? "" } ?? sessions[id]?.summary.cwd ?? ""
+            let here = free.values.filter { !cwd.isEmpty && $0.cwd == cwd && !$0.nested }
+            if here.count == 1 { sessions[id]?.pid = here[0].pid; free[here[0].pid] = nil }
+        }
+
+        var changes: [StateChange] = []
+        for (id, m) in modified {
+            guard let s = sessions[id] else { continue }
+            // Unmatched and quiet for a while: no longer followed (the app prunes an idle file itself).
+            if s.pid == 0, now - m > Self.recent { sessions[id] = nil; continue }
             guard hooked[id] == nil else { continue }
 
-            let claude = claudes.first { $0.pid == s.pid }
+            let claude = claudes[s.pid]
             let pendingAt = s.summary.pending.last?.at ?? now
             let childSince = claude.map { $0.childStarts.contains { $0 >= pendingAt - 1 } }
             guard let r = Transcript.decide(s.summary, now: now, childSince: childSince) else { continue }
+            // At rest, without a process or a file: most likely over already, so it gets no row.
+            if s.summary.turn != .running, s.pid == 0, !own.contains(id) { continue }
             let key = "\(r.state)|\(r.label)|\(r.tool)|\(Int(r.startedAt))|\(s.pid)"
             guard key != s.lastWritten else { continue }
             sessions[id]?.lastWritten = key
@@ -203,7 +268,7 @@ struct FollowedSessions {
                 "state": r.state, "label": r.label, "tool": r.tool,
                 "project": cwd.isEmpty ? "" : (cwd as NSString).lastPathComponent, "cwd": cwd,
                 "sessionId": id, "transcript": s.path, "entrypoint": s.summary.entrypoint,
-                "term_program": claude?.term ?? "", "pid": Int(s.pid), "started": s.summary.promptAt > 0,
+                "term_program": claude?.term ?? "", "pid": Int(s.pid), "started": true,
                 "startedAt": Int(r.startedAt), "ts": Int(s.summary.lastAt > 0 ? s.summary.lastAt : now), "source": "transcript",
             ]))
         }

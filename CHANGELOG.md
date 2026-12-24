@@ -3,6 +3,21 @@
 All notable changes to Claude Status Bar are documented here. This project follows
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] (fork: gtmn/claude-status-bar)
+
+All of this is about Macs where the transcript fallback runs, because Claude Code runs no hooks of yours there.
+
+### Changed
+- **Much less CPU while sessions work.** Only the lines added to a transcript are read, not its last 512 KB on every change.
+
+### Fixed
+- **The timer no longer restarts in long turns.** Once the prompt was more than 512 KB back, it counted from the newest entry, and a resting desktop session lost its row. A compaction in the middle of a turn did the same.
+- **Ended sessions stay gone.** A session that ended while its `claude` went on (`/clear`), or whose transcript was touched once more, came back as a resting row.
+- **Desktop sessions are matched to their process again,** so a Bash command that waits for permission shows the yellow dot. The Claude app now passes its arguments in an environment variable.
+- **Claude Code's own search is no longer taken for a session's process.**
+- **A session that goes on in another project folder is followed there.**
+- **Esc no longer counts as done,** so the completion sound doesn't play after it.
+
 ## [0.4.5.6] - 2026-12-24 (fork: gtmn/claude-status-bar)
 
 ### Changed

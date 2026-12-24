@@ -21,6 +21,22 @@ All three ran at the same time under the same simulated load: 25 hook sessions, 
 
 With text and clock, what's left is mostly the menu bar item's redraw each second.
 
+## CPU without hooks (transcript fallback)
+
+0.4.5.6 and the version after it (not released yet), side by side under one load: 25 sessions, once covered by hooks,
+once by the fallback only. Default settings. Load average 13-16.
+
+| | 0.4.5.6 | After it |
+|---|---|---|
+| Fallback, 10 of 25 working (2 x 15 s) | 14.4%, 12.5% | **0.66%, 0.87%** |
+| Fallback, all resting (2 x 20 s) | 0.12%, 0.16% | 0.15%, 0.18% |
+| Hooks, 10 of 25 working (2 x 15 s) | 1.8%, 2.2% | 1.8%, 2.1% |
+| Hooks, all resting (2 x 20 s) | 0.06%, 0.07% | 0.06%, 0.07% |
+
+0.4.5.6 read up to 512 KB of a transcript again on every change; now only the added lines are read. The hook rows
+differ only by chance. Resting was measured with the kernel's exact counter (`proc_pid_rusage`): `ps` counts in steps
+of 0.01 s, too coarse for it.
+
 ## CPU, real sessions
 
 The installed app, just before and after each upgrade. The load differs between rows, so compare within a row.

@@ -16,11 +16,11 @@ STATE="$HOME/.claude/statusbar/state.d"
 PROJECT="$HOME/.claude/projects/p"
 mkdir -p "$STATE" "$PROJECT" "$ROOT/work"
 
-# A process called `claude`, running in the sessions' folder.
+# A process called `claude`, running in the sessions' folder. Its shell ends at once, so it doesn't count as
+# nested when the tests themselves run inside Claude Code.
 cp /bin/sleep "$ROOT/claude"
 codesign --force --sign - "$ROOT/claude" 2>/dev/null
-( cd "$ROOT/work" && exec "$ROOT/claude" 120 ) &
-CLAUDE_PID=$!
+CLAUDE_PID="$(cd "$ROOT/work"; "$ROOT/claude" 120 >/dev/null 2>&1 & echo $!)"
 
 transcript() { echo "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"hi\"},\"timestamp\":\"$(date -u +%Y-%m-%dT%H:%M:%S.000Z)\",\"cwd\":\"$ROOT/work\",\"entrypoint\":\"cli\"}" > "$PROJECT/$1.jsonl"; }
 state() { echo "$2" > "$STATE/$1.json"; }

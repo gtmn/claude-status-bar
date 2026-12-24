@@ -64,9 +64,13 @@ enum Procs {
         return (args, env)
     }
 
-    // The session a `claude` was started for: `--resume=<id>` or `--session-id=<id>` (or the id as the next argument).
+    // The session a `claude` was started for: `--session-id` or `--resume` with the id. The Claude app passes
+    // the arguments as a JSON list in CLAUDE_CODE_ARGS_FROM_ENV; other variables name other sessions, such as the
+    // one that started this one.
     static func session(args: [String], env: [String: String]) -> String {
-        for flag in ["--session-id", "--resume"] {
+        let more = env["CLAUDE_CODE_ARGS_FROM_ENV"].flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) } as? [Any]
+        let args = args + (more ?? []).map { $0 as? String ?? "" }
+        for flag in args.contains("--fork-session") ? ["--session-id"] : ["--session-id", "--resume", "-r"] {   // a fork gets a new id
             for (i, a) in args.enumerated() {
                 if a.hasPrefix(flag + "=") { return String(a.dropFirst(flag.count + 1)) }
                 if a == flag, i + 1 < args.count { return args[i + 1] }
@@ -102,10 +106,11 @@ final class MacWorld: TranscriptWorld {
     func claudes() -> [ClaudeProcess] {
         let procs = Procs.all()
         var found: [pid_t: ClaudeProcess] = [:]
+        let nested = procs.contains { $0.name == "claude" && procCache[$0.pid] == nil } ? Self.nested(procs) : []
         for p in procs where p.name == "claude" {
             found[p.pid] = procCache[p.pid] ?? {
                 let (args, env) = Procs.argsAndEnv(p.pid)
-                return ClaudeProcess(pid: p.pid, session: Procs.session(args: args, env: env), cwd: Procs.cwd(p.pid), term: env["TERM_PROGRAM"] ?? "")
+                return ClaudeProcess(pid: p.pid, session: Procs.session(args: args, env: env), cwd: Procs.cwd(p.pid), term: env["TERM_PROGRAM"] ?? "", nested: nested.contains(p.pid))
             }()
         }
         procCache = found
@@ -113,21 +118,43 @@ final class MacWorld: TranscriptWorld {
         return Array(found.values)
     }
 
+    // The `claude` processes with a `claude` above them.
+    static func nested(_ procs: [Procs.P]) -> Set<pid_t> {
+        let byPid = Dictionary(procs.map { ($0.pid, $0) }, uniquingKeysWith: { a, _ in a })
+        return Set(procs.filter { p in
+            var (parent, steps) = (byPid[p.ppid], 0)
+            while let above = parent, above.name != "claude", steps < 50 { (parent, steps) = (byPid[above.ppid], steps + 1) }
+            return p.name == "claude" && parent?.name == "claude"
+        }.map(\.pid))
+    }
+
+    func hookedPids() -> Set<pid_t> {
+        let ids = ((try? FileManager.default.contentsOfDirectory(atPath: SB.stateDir)) ?? []).filter { $0.hasSuffix(".json") }
+        let hooks = ids.compactMap { stateFile(String($0.dropLast(5))) }.filter { !FollowedSessions.isOwn($0) }
+        return Set(hooks.compactMap { $0["pid"] as? Int }.filter { $0 > 0 }.map { pid_t($0) })
+    }
+
     func modified(_ path: String) -> Double? { SB.mtime(path) }
 
-    // The end of a (possibly multi-MB) transcript: whole lines from the last `window` bytes.
+    // Whole lines only: a line still being written comes with the next read. The first read takes the last
+    // `window` bytes of a (possibly multi-MB) transcript, later ones what was added since.
     func lines(_ path: String, after: UInt64?) -> TranscriptLines { Self.lines(path, after: after) }
     static func lines(_ path: String, after: UInt64?, window: UInt64 = 512 * 1024) -> TranscriptLines {
-        guard let h = FileHandle(forReadingAtPath: path) else { return TranscriptLines() }
+        guard let h = FileHandle(forReadingAtPath: path) else { return TranscriptLines(end: after ?? 0, fromStart: after == nil) }
         defer { h.closeFile() }
         let size = h.seekToEndOfFile()
-        let start = size > window ? size - window : 0
+        let more = after.map { $0 <= size } ?? false   // shorter than before: a new file, read anew
+        var start = more ? after! : size > window ? size - window : 0
         h.seek(toFileOffset: start)
-        let data = h.readDataToEndOfFile()
-        guard let text = String(data: data, encoding: .utf8) ?? String(data: data.dropFirst(min(3, data.count)), encoding: .utf8) else { return TranscriptLines() }
-        var lines = text.split(separator: "\n", omittingEmptySubsequences: true)
-        if start > 0, !lines.isEmpty { lines.removeFirst() } // partial first line
-        return TranscriptLines(lines: lines, end: size)
+        var data = h.readDataToEndOfFile()
+        let newline = UInt8(ascii: "\n")
+        if !more, start > 0 {   // cut inside a line: go on after it
+            let cut = data.firstIndex(of: newline).map { $0 + 1 } ?? data.endIndex
+            start += UInt64(cut); data = data[cut...]
+        }
+        data = data[..<(data.lastIndex(of: newline).map { $0 + 1 } ?? data.startIndex)]
+        let lines = String(decoding: data, as: UTF8.self).split(separator: "\n")
+        return TranscriptLines(lines: lines, end: start + UInt64(data.count), fromStart: !more)
     }
 
     // A hook may have written since the pass looked: its file stays.
@@ -220,7 +247,7 @@ final class TranscriptWatcher {
         // Only <projects>/<folder>/<session>.jsonl
         let rel = path.hasPrefix(Self.projectsDir + "/") ? String(path.dropFirst(Self.projectsDir.count + 1)) : ""
         guard rel.split(separator: "/").count == 2 else { return }
-        sessions.follow(SB.safeID(((path as NSString).lastPathComponent as NSString).deletingPathExtension), path: path)
+        sessions.follow(SB.safeID(((path as NSString).lastPathComponent as NSString).deletingPathExtension), path: path, world: world)
     }
 
     // `--transcript-watch`: one pass over $HOME's transcripts, then "<session>|<pid>" for each one
@@ -229,7 +256,7 @@ final class TranscriptWatcher {
         let w = TranscriptWatcher()
         w.initialScan()
         w.pass()
-        for (id, s) in w.sessions.sessions.sorted(by: { $0.key < $1.key }) { print("\(id)|\(s.pid)") }
+        for (id, s) in w.sessions.sessions.sorted(by: { $0.key < $1.key }) where s.endedAt == nil { print("\(id)|\(s.pid)") }
         exit(0)
     }
 }

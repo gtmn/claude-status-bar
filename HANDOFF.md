@@ -14,8 +14,12 @@ Released through the Homebrew tap `gtmn/tap` as `claude-status-bar-native` (buil
 | 0.4.5.5 | Much less CPU: macOS plays the icon, transcripts of hook sessions aren't read (see "CPU" below). |
 | 0.4.5.6 | Told about session changes instead of polling: the icon reacts at once, less CPU. |
 
-- Tests: `./build.sh && tests/hooks.sh && tests/transcript.sh && tests/watcher.sh`, and `tests/animation.sh` and
-  `tests/folder.sh` (need no build). All pass at 0.4.5.6.
+- On `main` after 0.4.5.6, not released: one pass of the transcript fallback is one step, with four fixes (see
+  "The fallback's step" below).
+- Tests: `./build.sh && tests/hooks.sh && tests/transcript.sh && tests/watcher.sh`, and `tests/step.sh`,
+  `tests/animation.sh` and `tests/folder.sh` (need no build). All pass (2026-12-24).
+- **Testing and merging:** the tests run locally (no CI). Work happens on a branch `claude/<topic>`; `main` is
+  fast-forwarded, pushed and released only after the maintainer's OK.
 - `brew test`, `brew audit --strict` and `brew style` pass for the formula.
 - Checked live on a Mac where an organisation policy (`allowManagedHooksOnly`) runs only managed hooks: running as a
   service, the transcript fallback showed sessions busy, matched each to its `claude` process, showed the yellow
@@ -43,8 +47,25 @@ Released through the Homebrew tap `gtmn/tap` as `claude-status-bar-native` (buil
   - The dot after 5 s for Bash without a new child and for pending file tools (5 s: auto mode checks a call
     before it runs); after 1 s for AskUserQuestion and ExitPlanMode.
   - Web, MCP and subagent calls show as running: they can take long, so no dot rather than a wrong one.
-  - Desktop sessions are matched to their `claude` by `--resume=<id>` in its arguments; terminal sessions by
-    working folder, only when one `claude` runs there.
+  - A session is matched to the `claude` that names it (`--session-id` or `--resume`), else by working folder, only
+    when one `claude` is left there; the newest session goes first. By folder, a `claude` that runs inside another one
+    doesn't count: Claude Code's search tool shows up as a short-lived process of that name. The Claude app passes its arguments as a JSON list
+    in `CLAUDE_CODE_ARGS_FROM_ENV` (seen 2026-12-24). Other variables name *other* sessions, such as the one that
+    started this one, so only the two options count.
+- **The fallback's step (2026-12-24).** `Sources/TranscriptStep.swift` decides one pass: from what was known and what is
+  there now to the state files to write or remove. It asks a `TranscriptWorld` for files, processes and transcript lines:
+  the Mac in the app (`MacWorld` in `Sources/TranscriptWatcher.swift`), plain values in `tests/step.swift`. The bugs sat in
+  what carries over between passes, which no test reached. It asks only for what it needs: sessions that hooks cover cost
+  no reading and no listing.
+  - Each pass reads only the lines added since the last one, so the prompt stays known however long the turn gets. First
+    seen without its prompt, a session shows no timer rather than a wrong one. The summary a compaction writes isn't a prompt.
+  - A session is over once a hook removes its file, until its transcript shows a newer prompt, or once its `claude` ends,
+    until any newer turn entry (a process that ended writes nothing, so another one has the session). It stays
+    remembered, because its transcript may be touched later and `claude` may go on without it (`/clear`).
+  - A session that goes on in another project folder is followed there: the newer transcript counts.
+  - First seen finished and without a `claude`: no row. The price: after an app start, a resting terminal session that
+    can't be matched stays hidden until its next prompt.
+  - Esc writes `idle`, not `done`: the row looks the same as with hooks, and the completion sound doesn't play.
 - **CPU (2026-12-23).** On a Mac with working hooks and about 20 sessions the app used 14-18% of a core while something
   worked. Two causes, measured with `sample` and `ps -M`:
   - Setting `button.image` per frame makes AppKit redraw the item and its menu bar snapshot (about 7% of a core at
@@ -76,7 +97,10 @@ Released through the Homebrew tap `gtmn/tap` as `claude-status-bar-native` (buil
 - **Several displays:** the timer fallback was only tested by forcing it on one display. Whether the layer's animation
   also shows on a second menu bar is unknown; if it does, the fallback can go.
 - **Limits of the fallback:** a permission prompt on a web fetch or MCP tool shows as running; two terminal
-  sessions in one folder aren't told apart (no pid, so no Bash check).
+  sessions in one folder aren't told apart (no pid, so no Bash check), and when one of them quits, it can be given the
+  other's `claude`.
+- **Local commands count as prompts in the fallback** (found 2026-12-24, not fixed): the output of `/model` and the like in a
+  resting session's transcript shows it as working until the 15 minute cap.
 - **Terminal rows** still only bring the terminal app forward (upstream #19).
 - **Upstream:** the Node-free hooks could go back as a fresh PR off upstream's `main` (the maintainer asked for
   one on #20). The plugin install (`hooks/hooks.json`, `hooks/*.js`) is untouched for that reason.
